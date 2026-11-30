@@ -14,8 +14,37 @@
     <div><a class="btn btn-sm btn-outline-light" href="select-clinic.html"><i class="bi bi-arrow-left"></i> Voltar aos acessos</a><button class="btn btn-sm btn-light" id="logout-button">Sair</button></div>
   </header>
   <main class="vitalis-main vitalis-professional-start">
-    <section class="vitalis-welcome"><div><p class="vitalis-eyebrow">Consultório próprio</p><h1>Comece no Vitalis Profissional</h1><p>Use sua identidade global para administrar seu consultório e continuar acessando as clínicas que autorizaram seu vínculo.</p></div></section>
-    <div class="vitalis-provisioning-grid">
+    <section class="vitalis-welcome"><div><p class="vitalis-eyebrow">Consultório próprio</p><h1>Bem-vindo ao Vitalis Profissional</h1><p>Configure seu espaço profissional e gerencie seus atendimentos com autonomia.</p></div></section>
+
+<section class="vitalis-panel mb-4">
+  <h2 class="h5 mb-3">Etapas para começar</h2>
+  <div class="row g-3">
+    <div class="col-md-4">
+      <div class="border rounded-3 p-3 h-100">
+        <i class="bi bi-person-check fs-3 text-success"></i>
+        <h3 class="h6 mt-2">1. Cadastro profissional</h3>
+        <small>Conta criada</small>
+      </div>
+    </div>
+    <div class="col-md-4">
+      <div class="border rounded-3 p-3 h-100">
+        <i class="bi bi-shield-check fs-3 text-primary"></i>
+        <h3 class="h6 mt-2">2. Verificação profissional</h3>
+        <small id="onboarding-verification">
+          Consultando situação...
+        </small>
+      </div>
+    </div>
+    <div class="col-md-4">
+      <div class="border rounded-3 p-3 h-100">
+        <i class="bi bi-building fs-3 text-primary"></i>
+        <h3 class="h6 mt-2">3. Configure seu consultório</h3>
+        <small>Disponível após a verificação</small>
+      </div>
+    </div>
+  </div>
+</section>
+<div class="vitalis-provisioning-grid">
       <section class="vitalis-panel">
         <div class="vitalis-panel-header"><h2>Identidade profissional</h2><span>Verificação independente de cada clínica</span></div>
         <form id="professional-identity-form" hidden>
@@ -31,11 +60,24 @@
       </section>
       <section class="vitalis-panel">
         <div class="vitalis-panel-header"><h2>Criar consultório</h2><span>Disponível após a verificação</span></div>
-        <form id="practice-provision-form" hidden>
+
+<div id="practice-start-help" class="border rounded-3 p-3 mt-3">
+  <i class="bi bi-shield-check text-primary fs-3"></i>
+  <p id="practice-start-message" class="mt-2">
+    Consultando situação profissional...
+  </p>
+  <a id="practice-refresh-status"
+     class="btn vitalis-primary-button"
+     href="vitalis-profissional.html" hidden>
+    <i class="bi bi-arrow-clockwise"></i>
+    Atualizar situação
+  </a>
+</div>
+<form id="practice-provision-form" hidden>
           <div class="row g-3">
             <div class="col-12"><label class="form-label" for="practice-name">Nome do consultório</label><input class="form-control" id="practice-name" maxlength="160" required></div>
             <div class="col-12"><label class="form-label" for="practice-display-name">Nome profissional</label><input class="form-control" id="practice-display-name" maxlength="160" required></div>
-            <div class="col-12"><label class="form-label" for="practice-slug">Identificador</label><input class="form-control" id="practice-slug" maxlength="100" pattern="[a-z0-9]+(?:-[a-z0-9]+)*" placeholder="consultorio-dra-ana" required></div>
+
             <div class="col-12"><label class="form-label" for="practice-timezone">Fuso horário</label><select class="form-select" id="practice-timezone" required><option value="America/Sao_Paulo">América/São Paulo</option><option value="America/Manaus">América/Manaus</option><option value="America/Cuiaba">América/Cuiabá</option><option value="America/Rio_Branco">América/Rio Branco</option><option value="America/Noronha">América/Noronha</option></select></div>
             <div class="col-12"><p class="vitalis-privacy-note"><i class="bi bi-shield-check"></i> O consultório nasce privado. A publicação futura em catálogo exigirá uma decisão separada.</p></div>
             <div class="col-12"><button class="btn vitalis-primary-button" type="submit">Criar meu consultório</button></div>

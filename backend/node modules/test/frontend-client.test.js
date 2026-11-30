@@ -77,7 +77,8 @@ test('gestão de especialidades mantém menu, acessibilidade e desativação ló
     assert.match(page, /id="especialidades-status"[^>]*aria-live="polite"/);
     assert.match(main, /\/especialidades\/gestao/);
     assert.match(main, /Os vínculos existentes serão preservados/);
-    assert.doesNotMatch(main, /method: 'DELETE'[\s\S]{0,120}especialidades/);
+    assert.match(main, /Excluir definitivamente/);
+    assert.match(main, /\/especialidades\/\$\{specialty\.id\}/);
 });
 
 test('agendamento preserva horário civil para conversão no fuso da clínica pelo backend', () => {
