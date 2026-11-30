@@ -125,7 +125,7 @@
             for(const id of ['estado','paciente','profissional','especialidade','data-atendimento','contexto-clinica'])el(id).textContent='';
             for(const id of ['versoes','historico','registro-finalizado','complementacoes'])el(id).replaceChildren();
             for(const id of ['editor','adendo','criar','mais-versoes','mais-historico','conflito','registro-finalizado-bloco','complementacoes-bloco','historico-alteracoes'])el(id).hidden=true;
-            el('historico-alteracoes').open=false;el('finalization-errors').hidden=true;el('identification-hint').hidden=true;
+            el('painel-adendo').hidden=true;el('painel-adendo').open=false;el('historico-alteracoes').open=false;el('finalization-errors').hidden=true;el('identification-hint').hidden=true;
             for(const id of ['erro-evolucao','erro-conduta','erro-identificacao'])el(id).textContent='';
             for(const id of ['evolucao','conduta'])el(id).removeAttribute('aria-invalid');
         }
@@ -143,6 +143,7 @@
             el('criar').hidden=Boolean(record)||!selected||!editable||conflicted;
             el('editor').hidden=!draft;
             el('adendo').hidden=!addendum;
+            el('painel-adendo').hidden=!addendum;
             el('registro-finalizado-bloco').hidden=record?.estado!=='finalizado';
             el('complementacoes-bloco').hidden=record?.estado!=='finalizado';
             el('historico-alteracoes').hidden=!record;
@@ -261,7 +262,7 @@
                 if(!renderNavigation(doc,win.VitalisCore,session.activeClinic))throw Error('Acesso profissional não autorizado.');
                 const rows=await request(ticket,'/consultas/minha-agenda');
                 appointments=rows.filter(a=>validId(a.id)&&validId(a.paciente_id)&&eligible(a));
-                for(const a of appointments)el('consulta').append(new win.Option(String(a.inicio_local||'')+' · '+a.nome_paciente,String(a.id)));
+                for(const a of appointments)el('consulta').append(new win.Option(localDate(a.inicio_local)+' · '+a.nome_paciente,String(a.id)));
                 el('contexto').textContent=session.activeClinic.nome||'Contexto profissional';
                 el('clinic-name').textContent=session.activeClinic.nome||'Clínica';
                 el('clinic-kind').textContent=session.activeClinic.tipo_contexto==='consultorio'?'Consultório profissional':'Área profissional';

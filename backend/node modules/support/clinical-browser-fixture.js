@@ -214,6 +214,9 @@ async function runBrowser({setup,doctor,secretary,clinicA,clinicB,clinicOwn,ap,a
             assert.match(await page.locator('#estado').textContent(),/Rascunho em edição/);
             await click(page,'finalizar');await page.locator('.vitalis-confirm-dialog').waitFor({state:'visible'});
             await page.locator('.vitalis-confirm-button.primary').click();await waitVersion(page,5);
+            await page.locator('#painel-adendo').waitFor({state:'visible'});
+            assert.equal(await page.locator('#painel-adendo').evaluate(node=>node.open),false);
+            await page.locator('#painel-adendo > summary').click();
             await page.locator('#adendo').waitFor({state:'visible'});
             assert.equal(await page.locator('#editor').isVisible(),false);
             await page.locator('#motivo').fill('Motivo sintético');await page.locator('#texto').fill('Adendo sintético');
