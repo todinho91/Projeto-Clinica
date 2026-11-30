@@ -506,6 +506,27 @@ async function setupProfessionalReviewPage() {
     await load();
 }
 
+
+function gerarIdentificadorConsultorio(nome) {
+    const base = String(nome)
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 75)
+        .replace(/-+$/g, '') || 'consultorio';
+
+    const bytes = new Uint8Array(8);
+    crypto.getRandomValues(bytes);
+
+    const sufixo = Array.from(bytes,
+        n => n.toString(16).padStart(2, '0')
+    ).join('');
+
+    return `${base}-${sufixo}`;
+}
+
 async function setupProfessionalStartPage() {
     if (!session.identityToken) {
         window.location.replace('login.html');
@@ -515,6 +536,34 @@ async function setupProfessionalStartPage() {
     const practiceForm = document.getElementById('practice-provision-form');
     const identityStatus = document.getElementById('professional-identity-status');
     const practiceStatus = document.getElementById('practice-provision-status');
+
+    function atualizarPrimeiroAcesso(estado) {
+        const help = document.getElementById('practice-start-help');
+        const message = document.getElementById('practice-start-message');
+        const verification = document.getElementById('onboarding-verification');
+        const refresh = document.getElementById('practice-refresh-status');
+
+        const labels = {
+            pendente: 'Aguardando análise',
+            verificada: 'Registro verificado',
+            suspensa: 'Registro suspenso',
+            ausente: 'Cadastro do registro necessário',
+            erro: 'Situação indisponível'
+        };
+
+        const messages = {
+            pendente: 'Seu registro está aguardando análise. Após a aprovação, você poderá configurar seu consultório.',
+            suspensa: 'Seu registro está suspenso. Entre em contato com o suporte do Vitalis.',
+            ausente: 'Informe seu registro profissional para solicitar a verificação.',
+            erro: 'Não foi possível consultar sua situação. Tente novamente.'
+        };
+
+        verification.textContent = labels[estado] || 'Situação indisponível';
+        help.hidden = estado === 'verificada';
+        message.textContent = messages[estado] || '';
+        refresh.hidden = !['pendente', 'suspensa', 'erro'].includes(estado);
+    }
+
     async function refreshIdentity() {
         try {
             const identity = await apiRequest('/profissionais/identidade', {}, 'identity');
@@ -523,14 +572,17 @@ async function setupProfessionalStartPage() {
             showMessage(identityStatus, `Identidade profissional: ${labels[identity.status_verificacao]}.`,
                 identity.status_verificacao === 'verificada' ? 'success' : 'info');
             practiceForm.hidden = identity.status_verificacao !== 'verificada';
+            atualizarPrimeiroAcesso(identity.status_verificacao);
         } catch (error) {
             if (error.code === 'PROFESSIONAL_IDENTITY_NOT_FOUND') {
+                atualizarPrimeiroAcesso('ausente');
                 identityForm.hidden = false;
                 practiceForm.hidden = true;
                 showMessage(identityStatus, 'Cadastre seu registro para solicitar a verificação profissional.', 'info');
                 return;
             }
             identityForm.hidden = true; practiceForm.hidden = true;
+            atualizarPrimeiroAcesso('erro');
             showMessage(identityStatus, error.message);
         }
     }
@@ -556,7 +608,9 @@ async function setupProfessionalStartPage() {
             const data = await apiRequest('/consultorios', {
                 method: 'POST', body: JSON.stringify({
                     nome: document.getElementById('practice-name').value,
-                    slug: document.getElementById('practice-slug').value,
+                    slug: gerarIdentificadorConsultorio(
+                        document.getElementById('practice-name').value
+                    ),
                     timezone: document.getElementById('practice-timezone').value,
                     nome_exibicao: document.getElementById('practice-display-name').value
                 })
@@ -632,7 +686,7 @@ async function setupPracticePage() {
     async function loadMetrics(context) {
         try {
             const [patients, appointments] = await Promise.all([
-                apiRequest('/pacientes?status=ativo&pagina=1&limite=1'),
+                apiRequest('/pacientes/gestao?status=ativo&pagina=1&limite=1'),
                 apiRequest('/consultas/minha-agenda')
             ]);
             const summary = VitalisCore.practiceDashboardSummary(
@@ -3836,7 +3890,37 @@ async function setupGestaoEspecialidadesPage() {
                     showMessage(listStatus, error.message);
                 }
             });
-            actions.append(editButton, statusButton);
+
+            const deleteButton = document.createElement('button');
+            deleteButton.type = 'button';
+            deleteButton.className = 'btn btn-sm btn-outline-danger';
+            deleteButton.innerHTML = '<i class="bi bi-trash"></i> Excluir';
+            deleteButton.setAttribute('aria-label', `Excluir ${specialty.nome}`);
+
+            deleteButton.addEventListener('click', async () => {
+                deleteButton.disabled = true;
+                try {
+                    if (!await window.VitalisConfirm.ask(
+                        `Excluir definitivamente ${specialty.nome}?`
+                    )) return;
+
+                    const result = await apiRequest(
+                        `/especialidades/${specialty.id}`,
+                        { method: 'DELETE' }
+                    );
+
+                    if (editingId === specialty.id) resetForm();
+                    await loadData();
+                    showMessage(listStatus, result.message, 'success');
+                } catch (error) {
+                    showMessage(listStatus, error.message);
+                } finally {
+                    deleteButton.disabled = false;
+                }
+            });
+
+            actions.append(editButton, statusButton, deleteButton);
+
             row.append(actions);
             table.append(row);
         });

@@ -63,7 +63,7 @@ test('painel profissional apresenta indicadores reais e sem dados financeiros fi
     for (const id of ['practice-patients-count', 'practice-today-count', 'practice-upcoming-count', 'practice-completed-count']) {
         assert.match(page, new RegExp(`id="${id}"`));
     }
-    assert.match(main, /\/pacientes\?status=ativo&pagina=1&limite=1/);
+    assert.match(main, /\/pacientes\/gestao\?status=ativo&pagina=1&limite=1/);
     assert.match(main, /\/consultas\/minha-agenda/);
     assert.doesNotMatch(page, /R\$\s*0,00|Saldo fictício|Receita estimada/i);
 });
