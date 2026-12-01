@@ -154,3 +154,53 @@ test('gestão de profissionais mantém menu, campos acessíveis e operações se
     assert.match(main, /method: 'PATCH'/);
     assert.doesNotMatch(main, /method: 'DELETE'[\s\S]{0,120}profissionais/);
 });
+
+test('gestão institucional renderiza profissionais ativos e pendentes sem botão de exclusão de especialidade', async () => {
+    const vm = require('node:vm');
+    const root = path.join(__dirname, '..', '..', '..');
+    const main = await fs.readFile(path.join(root, 'js', 'main.js'), 'utf8');
+    const start = main.indexOf('async function setupGestaoProfissionaisPage() {');
+    const end = main.indexOf('async function setupGestaoEspecialidadesPage() {', start);
+    assert.ok(start >= 0 && end > start);
+    const scope = main.slice(start, end);
+    const renderStart = scope.indexOf('    function renderProfessionals() {');
+    const renderEnd = scope.indexOf('    async function loadData() {', renderStart);
+    assert.ok(renderStart >= 0 && renderEnd > renderStart);
+
+    function element(tag) {
+        return {
+            tag, children: [], attributes: {}, textContent: '',
+            append(...items) { this.children.push(...items); },
+            replaceChildren(...items) { this.children = items; },
+            setAttribute(key, value) { this.attributes[key] = value; },
+            querySelector() { return this.children[0]; },
+            addEventListener() {}
+        };
+    }
+    const table = element('tbody');
+    const professionals = [
+        { id: 1, nome: 'Profissional A Demo', email: 'a@example.test',
+            especialidades: [{ nome: 'Clínica Geral', status: 'ativa' }],
+            status: 'ativo', acesso_status: 'ativo' },
+        { id: 2, nome: 'Profissional B Demo', email: 'b@example.test',
+            especialidades: [], status: 'inativo', acesso_status: 'pendente' }
+    ];
+    vm.runInNewContext(scope.slice(renderStart, renderEnd) + '\nrenderProfessionals();', {
+        document: { createElement: element },
+        table, professionals,
+        tableCell(value) { const cell = element('td'); cell.textContent = value; return cell; },
+        statusBadge(value) { const badge = element('span'); badge.textContent = value; return badge; }
+    });
+
+    assert.equal(table.children.length, 2);
+    const activeActions = table.children[0].children.at(-1).children;
+    const pendingActions = table.children[1].children.at(-1).children;
+    assert.deepEqual(activeActions.map(item => item.attributes['aria-label']),
+        ['Editar Profissional A Demo', 'Desativar Profissional A Demo']);
+    assert.deepEqual(pendingActions.map(item => item.attributes['aria-label']),
+        ['Editar Profissional B Demo', 'Ativar Profissional B Demo', 'Gerenciar convite de Profissional B Demo']);
+    assert.doesNotMatch(scope, /method: 'DELETE'/);
+    const specialties = main.slice(end);
+    assert.match(specialties, /Excluir definitivamente/);
+    assert.match(specialties, /method: 'DELETE'/);
+});
