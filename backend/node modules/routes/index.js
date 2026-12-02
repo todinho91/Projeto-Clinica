@@ -101,6 +101,7 @@ router.post('/prontuarios/:id/descartar-rascunho', authorize('profissional'), pr
 
 router.get('/consultorio/contexto', authorize('profissional'), consultorioController.context);
 router.post('/consultorio/locais', authorize('profissional'), consultorioController.createLocation);
+router.put('/consultorio/locais/:id', authorize('profissional'), consultorioController.updateLocation);
 router.patch(
     '/consultorio/locais/:id/status',
     authorize('profissional'),
@@ -176,6 +177,11 @@ router.put(
     '/especialidades/:id',
     workspaceManager('administrador', 'secretaria'),
     especialidadeController.updateSpecialty
+);
+router.delete(
+    '/especialidades/:id',
+    workspaceManager('administrador', 'secretaria'),
+    especialidadeController.deleteSpecialty
 );
 router.patch(
     '/especialidades/:id/status',

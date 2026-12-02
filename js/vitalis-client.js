@@ -294,6 +294,22 @@
         return { values, addressChanged, numberCleared };
     }
 
+    function mergePracticeCepAddress(snapshot, current, address) {
+        const values = { ...current };
+        if (!address || typeof address !== 'object') return values;
+        const line = [address.logradouro, address.bairro].filter((part) => typeof part === 'string' && part.trim())
+            .join(', ');
+        const candidates = {
+            endereco_linha: line,
+            cidade: String(address.cidade ?? ''),
+            uf: String(address.uf ?? '').toUpperCase()
+        };
+        for (const [field, value] of Object.entries(candidates)) {
+            if (value && String(current[field] ?? '') === String(snapshot[field] ?? '')) values[field] = value;
+        }
+        return values;
+    }
+
     function createPatientCepLookup({ gate, readCep, readFields, lookup, writeFields, onStatus }) {
         if (!gate || typeof gate.begin !== 'function' || typeof gate.isCurrent !== 'function'
             || typeof readCep !== 'function' || typeof readFields !== 'function'
@@ -377,6 +393,27 @@
         };
     }
 
+    function practiceDashboardSummary(patientResponse, appointments, timeZone, currentDate = new Date()) {
+        const now = currentDate instanceof Date ? currentDate : new Date(currentDate);
+        if (!Number.isFinite(now.getTime()) || typeof timeZone !== 'string'
+            || !Array.isArray(appointments) || !Number.isFinite(Number(patientResponse?.paginacao?.total))) {
+            throw new Error('Dados do resumo do consultório inválidos.');
+        }
+        const parts = new Intl.DateTimeFormat('en-CA', {
+            timeZone, year: 'numeric', month: '2-digit', day: '2-digit'
+        }).formatToParts(now);
+        const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+        const today = `${values.year}-${values.month}-${values.day}`;
+        return {
+            activePatients: Number(patientResponse.paginacao.total),
+            todayAppointments: appointments.filter((item) => item.status !== 'cancelada'
+                && typeof item.inicio_local === 'string' && item.inicio_local.slice(0, 10) === today).length,
+            upcomingAppointments: appointments.filter((item) => ['agendada', 'confirmada'].includes(item.status)
+                && item.futura === true).length,
+            completedAppointments: appointments.filter((item) => item.status === 'realizada').length
+        };
+    }
+
     function dashboardAgenda(appointments, currentDate = new Date(), limit = 5) {
         const now = currentDate instanceof Date ? currentDate : new Date(currentDate);
         if (!Array.isArray(appointments) || !Number.isFinite(now.getTime()) || !Number.isInteger(limit) || limit < 1) {
@@ -412,8 +449,10 @@
         dashboardForRole,
         dashboardAgenda,
         dashboardSummary,
+        practiceDashboardSummary,
         formatCep,
         mergePatientCepAddress,
+        mergePracticeCepAddress,
         formatCpf,
         isValidCpf,
         platformAccessState,
@@ -426,3 +465,39 @@
         roleCanAccessPage
     };
 }));
+
+if (typeof window !== 'undefined' && window.document) {
+    let active = Promise.resolve();
+    function confirmOnce(message) {
+        return new Promise((resolve) => {
+            const dialog = document.createElement('dialog');
+            dialog.className = 'vitalis-confirm-dialog';
+            dialog.setAttribute('aria-labelledby', 'vitalis-confirm-title');
+            dialog.setAttribute('aria-describedby', 'vitalis-confirm-message');
+            const card = document.createElement('div'); card.className = 'vitalis-confirm-card';
+            const eyebrow = document.createElement('p'); eyebrow.className = 'vitalis-eyebrow'; eyebrow.textContent = 'Vitalis · confirmação';
+            const title = document.createElement('h2'); title.id = 'vitalis-confirm-title'; title.textContent = 'Confirmar ação';
+            const text = document.createElement('p'); text.id = 'vitalis-confirm-message'; text.className = 'vitalis-confirm-message'; text.textContent = String(message);
+            const actions = document.createElement('div'); actions.className = 'vitalis-confirm-actions';
+            const cancel = document.createElement('button'); cancel.type = 'button'; cancel.className = 'vitalis-confirm-button secondary'; cancel.textContent = 'Cancelar';
+            const accept = document.createElement('button'); accept.type = 'button'; accept.className = 'vitalis-confirm-button primary'; accept.textContent = 'Confirmar';
+            actions.append(cancel, accept); card.append(eyebrow, title, text, actions); dialog.append(card); document.body.append(dialog);
+            let settled = false;
+            const finish = (value) => {
+                if (settled) return; settled = true;
+                dialog.close(); dialog.remove(); resolve(value);
+            };
+            cancel.addEventListener('click', () => finish(false));
+            accept.addEventListener('click', () => finish(true));
+            dialog.addEventListener('cancel', (event) => { event.preventDefault(); finish(false); });
+            dialog.showModal(); cancel.focus();
+        });
+    }
+    window.VitalisConfirm = window.VitalisConfirm || {
+        ask(message) {
+            const next = active.then(() => confirmOnce(message));
+            active = next.then(() => undefined, () => undefined);
+            return next;
+        }
+    };
+}
