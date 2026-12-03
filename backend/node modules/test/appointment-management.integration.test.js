@@ -364,7 +364,8 @@ test('MySQL 8 valida concorrência, transições, rollback e isolamento da agend
         const availabilityController = require('../controllers/disponibilidadeController');
         const conflictingBlock = response();
         await availabilityController.createBlock({
-            ...secretaryAuroraContext,
+            ...professionalAuroraContext,
+            tenant: { ...professionalAuroraContext.tenant, isPractice: true }, workspaceOwner: true,
             params: { professionalId: String(auroraProfessionalId) },
             body: {
                 tipo: 'indisponibilidade', inicio_local: '2032-05-10T13:30',
