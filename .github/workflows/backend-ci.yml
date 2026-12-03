@@ -207,7 +207,7 @@ jobs:
         if: always()
         with:
           name: vitalis-clinical-synthetic-ui
-          path: ${{ runner.temp }}/vitalis-clinical-visual/*.png
+          path: ${{ github.workspace }}/vitalis-clinical-visual/*.png
           if-no-files-found: ignore
           retention-days: 7
 
@@ -220,7 +220,7 @@ jobs:
         working-directory: "backend/node modules"
     env:
       AGENDA_BROWSER_TEST: '1'
-      AGENDA_SCREENSHOT_DIR: ${{ runner.temp }}/vitalis-agenda-screenshots
+      AGENDA_SCREENSHOT_DIR: ${{ github.workspace }}/vitalis-agenda-screenshots
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -239,6 +239,6 @@ jobs:
         if: always()
         with:
           name: vitalis-agenda-synthetic-browser
-          path: ${{ runner.temp }}/vitalis-agenda-screenshots/*.png
+          path: ${{ github.workspace }}/vitalis-agenda-screenshots/*.png
           if-no-files-found: ignore
           retention-days: 7
