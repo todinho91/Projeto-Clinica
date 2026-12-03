@@ -2380,6 +2380,9 @@ async function setupCalendarPage() {
         const details = document.createElement('small');
         details.textContent = item.bloqueio_pessoal ? '' : `${item.profissional_nome}${item.especialidade_nome ? ` · ${item.especialidade_nome}` : ''}`;
         const local = document.createElement('small'); local.className = 'vitalis-calendar-location';
+        const locationColors = ['#1769aa', '#16806a', '#a34f91', '#b45a1b', '#6c5bb5', '#347d9a'];
+        const locationColor = locationColors[(Math.abs(Number(item.consultorio_local_id) || 0)) % locationColors.length];
+        local.style.setProperty('--vitalis-location-color', locationColor);
         local.textContent = item.local_nome || 'Local não informado';
         const badge = document.createElement('span'); badge.className = `vitalis-status ${meta[1]}`; badge.textContent = meta[0];
         event.append(time, patient, details);
