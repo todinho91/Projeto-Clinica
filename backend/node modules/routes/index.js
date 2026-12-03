@@ -251,6 +251,13 @@ router.get(
     authorize('administrador', 'secretaria', 'profissional', 'paciente'),
     consultaController.getMinhaAgenda
 );
+router.use('/consultas/agenda-pessoal', (req, res, next) => {
+    res.set({ 'Cache-Control': 'no-store, private, max-age=0', Pragma: 'no-cache' });
+    next();
+});
+router.get('/consultas/agenda-pessoal', authorize('profissional'), consultaController.personalAgenda);
+router.post('/consultas/agenda-pessoal/bloqueios', authorize('profissional'), consultaController.createPersonalBlock);
+router.patch('/consultas/agenda-pessoal/bloqueios/:id/cancelar', authorize('profissional'), consultaController.cancelPersonalBlock);
 router.put(
     '/consultas/:id/status',
     workspaceManager('administrador', 'secretaria'),
