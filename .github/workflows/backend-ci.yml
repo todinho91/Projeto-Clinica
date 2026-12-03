@@ -9,6 +9,11 @@ on:
       - "css/prontuario-experimental.css"
       - "prontuario-experimental.html"
       - "dashboard-medico.html"
+      - "agenda.html"
+      - "calendario.html"
+      - "disponibilidade.html"
+      - "js/main.js"
+      - "css/dashboard.css"
       - ".github/workflows/backend-ci.yml"
   push:
     branches: [master]
@@ -203,5 +208,37 @@ jobs:
         with:
           name: vitalis-clinical-synthetic-ui
           path: ${{ runner.temp }}/vitalis-clinical-visual/*.png
+          if-no-files-found: ignore
+          retention-days: 7
+
+  agenda-browser-homologation:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'feature/vitalis-m5-03b-agenda-ui'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: "backend/node modules"
+    env:
+      AGENDA_BROWSER_TEST: '1'
+      AGENDA_SCREENSHOT_DIR: ${{ runner.temp }}/vitalis-agenda-screenshots
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: "backend/node modules/package-lock.json"
+      - run: npm ci
+      - name: Install isolated Playwright Chromium
+        run: |
+          npm install --prefix "$RUNNER_TEMP/vitalis-browser" --no-save --package-lock=false playwright@1.56.1
+          "$RUNNER_TEMP/vitalis-browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Run synthetic agenda booking and responsive checks
+        run: VITALIS_PLAYWRIGHT_MODULE="$RUNNER_TEMP/vitalis-browser/node_modules/playwright" node --test test/agenda-browser.test.js
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vitalis-agenda-synthetic-browser
+          path: ${{ runner.temp }}/vitalis-agenda-screenshots/*.png
           if-no-files-found: ignore
           retention-days: 7
