@@ -40,11 +40,11 @@ const appointmentFixture = {
 
 async function installCommon(page) {
     await page.addInitScript(() => {
-        localStorage.setItem('vitalis.identityToken', 'synthetic-identity-token');
-        localStorage.setItem('vitalis.clinicToken', 'synthetic-clinic-token');
-        localStorage.setItem('vitalis.user', JSON.stringify({ nome: 'Médica Sintética' }));
-        localStorage.setItem('vitalis.clinics', JSON.stringify([{ id: 41, nome: 'Consultório Sintético', papel: 'profissional', tipo_contexto: 'consultorio', titular: true }]));
-        localStorage.setItem('vitalis.activeClinic', JSON.stringify({ id: 41, nome: 'Consultório Sintético', papel: 'profissional', tipo_contexto: 'consultorio', titular: true }));
+        sessionStorage.setItem('vitalis.identityToken', 'synthetic-identity-token');
+        sessionStorage.setItem('vitalis.clinicToken', 'synthetic-clinic-token');
+        sessionStorage.setItem('vitalis.user', JSON.stringify({ nome: 'Médica Sintética' }));
+        sessionStorage.setItem('vitalis.clinics', JSON.stringify([{ id: 41, nome: 'Consultório Sintético', papel: 'profissional', tipo_contexto: 'consultorio', titular: true }]));
+        sessionStorage.setItem('vitalis.activeClinic', JSON.stringify({ id: 41, nome: 'Consultório Sintético', papel: 'profissional', tipo_contexto: 'consultorio', titular: true }));
     });
     await page.route('http://localhost:3000/api/**', async (route) => {
         if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET,POST,PATCH,PUT,OPTIONS', 'access-control-allow-headers': 'Authorization,Content-Type' } });
