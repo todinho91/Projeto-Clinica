@@ -2328,6 +2328,7 @@ async function setupCalendarPage() {
 
     function currentPeriod() {
         if (view === 'day') return { start: referenceDate, end: referenceDate, dates: [referenceDate] };
+        if (view === 'list') { const start = startOfWeek(referenceDate); return { start, end: addDays(start, 6), dates: Array.from({ length: 7 }, (_, index) => addDays(start, index)) }; }
         if (view === 'week') {
             const start = startOfWeek(referenceDate);
             return { start, end: addDays(start, 6), dates: Array.from({ length: 7 }, (_, index) => addDays(start, index)) };
@@ -2376,8 +2377,12 @@ async function setupCalendarPage() {
         const patient = document.createElement('span'); patient.textContent = item.bloqueio_pessoal ? 'Indisponível' : item.paciente_nome;
         const details = document.createElement('small');
         details.textContent = item.bloqueio_pessoal ? '' : `${item.profissional_nome}${item.especialidade_nome ? ` · ${item.especialidade_nome}` : ''}`;
+        const local = document.createElement('small'); local.className = 'vitalis-calendar-location';
+        local.textContent = item.local_nome || 'Local não informado';
         const badge = document.createElement('span'); badge.className = `vitalis-status ${meta[1]}`; badge.textContent = meta[0];
-        event.append(time, patient, details, badge);
+        event.append(time, patient, details);
+        if (!item.bloqueio_pessoal) event.append(local);
+        event.append(badge);
         if (!item.bloqueio_pessoal) event.addEventListener('click', () => openAppointment(item));
         return event;
     }
@@ -2482,6 +2487,15 @@ async function setupCalendarPage() {
         grid.replaceChildren();
         grid.className = `vitalis-calendar-grid vitalis-calendar-${view}`;
         if (view !== 'month') selection.hidden = true;
+        if (view === 'list') {
+            const list = document.createElement('div'); list.className = 'vitalis-calendar-list';
+            [...appointments].sort((a, b) => a.inicio_local.localeCompare(b.inicio_local)).forEach((item) => {
+                const day = document.createElement('h3'); day.className = 'vitalis-calendar-list-date';
+                day.textContent = formatDateKey(item.inicio_local.slice(0, 10), { weekday: 'long', day: '2-digit', month: 'long' });
+                const card = eventCard(item, false); list.append(day, card);
+            });
+            grid.append(list); grid.setAttribute('aria-busy', 'false'); return;
+        }
         if (view !== 'day') {
             ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'].forEach((name) => {
                 const heading = document.createElement('div');
@@ -2779,7 +2793,7 @@ async function setupAppointmentsPage() {
                 profissional_id: professionalId, especialidade_id: specialtyId,
                 data: dateInput.value, duracao_minutos: durationSelect.value
             });
-            if (locationId) params.set('consultorio_local_id', locationId);
+            if (locationId) params.set('consultorio_local_id', appointmentLocal.value);
             const data = await apiRequest(`/consultas/horarios?${params}`);
             if (!slotsGate.isCurrent(ticket, key)) return;
             slotSelect.replaceChildren(new Option(
