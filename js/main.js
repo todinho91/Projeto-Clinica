@@ -1021,6 +1021,8 @@ async function setupAvailabilityPage() {
         link.href = VitalisCore.dashboardForRole(clinic.papel, clinic) || 'select-clinic.html';
     });
     const professionalSelect = document.getElementById('disponibilidade-profissional');
+    const locationSelect = document.getElementById('availability-location');
+    const locationWrap = document.getElementById('availability-location-wrap');
     const timezone = document.getElementById('disponibilidade-timezone');
     const pageStatus = document.getElementById('disponibilidade-status');
     const content = document.getElementById('disponibilidade-conteudo');
@@ -1037,6 +1039,7 @@ async function setupAvailabilityPage() {
     const loadGate = VitalisCore.createLatestRequestGate();
     let loadedProfessionalId = null;
     let mutationInProgress = false;
+    const practice = clinic.tipo_contexto === 'consultorio';
 
     function setProtectedControlsDisabled(disabled) {
         content.setAttribute('aria-busy', String(disabled));
@@ -1061,6 +1064,7 @@ async function setupAvailabilityPage() {
         if (!professionalId) return false;
         mutationInProgress = true;
         professionalSelect.disabled = true;
+        if (locationSelect) locationSelect.disabled = true;
         setProtectedControlsDisabled(true);
         try {
             await operation(professionalId);
@@ -1068,6 +1072,7 @@ async function setupAvailabilityPage() {
         } finally {
             mutationInProgress = false;
             professionalSelect.disabled = clinic.papel === 'profissional';
+            if (locationSelect) locationSelect.disabled = mutationInProgress;
             if (loadedProfessionalId) setProtectedControlsDisabled(false);
         }
     }
@@ -1188,14 +1193,21 @@ async function setupAvailabilityPage() {
             content.hidden = true;
             return;
         }
-        const ticket = loadGate.begin(professionalId);
+        if (practice && !locationSelect?.value) {
+            loadGate.invalidate(); loadedProfessionalId = null; content.hidden = true;
+            showMessage(pageStatus, 'Selecione o local antes de consultar a disponibilidade.', 'secondary');
+            return;
+        }
+        const selectionKey = `${professionalId}:${locationSelect?.value || ''}`;
+        const ticket = loadGate.begin(selectionKey);
         loadedProfessionalId = null;
         content.hidden = true;
         setProtectedControlsDisabled(true);
         showMessage(pageStatus, 'Carregando disponibilidade...', 'secondary');
         try {
-            const data = await apiRequest(`/disponibilidade/profissionais/${professionalId}`);
-            if (!loadGate.isCurrent(ticket, professionalSelect.value)) return;
+            const locationQuery = locationSelect?.value ? `?consultorio_local_id=${encodeURIComponent(locationSelect.value)}` : '';
+            const data = await apiRequest(`/disponibilidade/profissionais/${professionalId}${locationQuery}`);
+            if (!loadGate.isCurrent(ticket, `${professionalSelect.value}:${locationSelect?.value || ''}`)) return;
             intervalList.replaceChildren();
             data.intervalos.forEach(addInterval);
             renderBlocks(data.bloqueios, professionalId);
@@ -1205,7 +1217,7 @@ async function setupAvailabilityPage() {
             content.hidden = false;
             pageStatus.replaceChildren();
         } catch (error) {
-            if (!loadGate.isCurrent(ticket, professionalSelect.value)) return;
+            if (!loadGate.isCurrent(ticket, `${professionalSelect.value}:${locationSelect?.value || ''}`)) return;
             loadedProfessionalId = null;
             content.hidden = true;
             showMessage(pageStatus, error.message);
@@ -1214,13 +1226,14 @@ async function setupAvailabilityPage() {
 
     addIntervalButton.addEventListener('click', () => addInterval());
     professionalSelect.addEventListener('change', loadAvailability);
+    locationSelect?.addEventListener('change', loadAvailability);
     weeklyForm.addEventListener('submit', async (event) => {
         event.preventDefault();
         try {
             const payload = intervalPayload();
             await runMutation(null, async (professionalId) => {
                 const data = await apiRequest(`/disponibilidade/profissionais/${professionalId}/semana`, {
-                    method: 'PUT', body: JSON.stringify({ intervalos: payload })
+                    method: 'PUT', body: JSON.stringify({ intervalos: payload, ...(practice ? { consultorio_local_id: Number(locationSelect.value) } : {}) })
                 });
                 showMessage(weeklyStatus, data.message, 'success');
                 await loadAvailability();
@@ -1254,6 +1267,13 @@ async function setupAvailabilityPage() {
     try {
         const data = await apiRequest('/disponibilidade/contexto');
         timezone.textContent = data.timezone;
+        const locations = Array.isArray(data.locais) ? data.locais : [];
+        if (practice && locationSelect) {
+            locationWrap.hidden = false;
+            locationSelect.replaceChildren(option('', 'Selecione o local', true));
+            locations.forEach((location) => locationSelect.append(option(location.id, `${location.nome} · ${location.cidade}/${location.uf}`)));
+            locationSelect.disabled = locations.length === 0;
+        }
         professionalSelect.replaceChildren();
         data.profissionais.forEach((professional) => {
             professionalSelect.append(option(professional.id, professional.nome_exibicao));
@@ -1271,6 +1291,11 @@ async function setupAvailabilityPage() {
             return;
         }
         professionalSelect.disabled = clinic.papel === 'profissional';
+        if (practice && locations.length === 1) locationSelect.value = String(locations[0].id);
+        if (practice && !locations.length) {
+            showMessage(pageStatus, 'Cadastre um local de atendimento antes de configurar a disponibilidade.');
+            return;
+        }
         await loadAvailability();
     } catch (error) {
         content.hidden = true;
@@ -2132,7 +2157,7 @@ async function setupProfissionalDashboard() {
         if (!filtered.length) {
             const row = document.createElement('tr');
             const cell = tableCell('Nenhuma consulta corresponde aos filtros selecionados.');
-            cell.colSpan = 5; cell.className = 'text-center py-4 text-muted';
+            cell.colSpan = 6; cell.className = 'text-center py-4 text-muted';
             row.append(cell); table.append(row);
         }
         showMessage(status, `${filtered.length} consulta(s) exibida(s).`, 'muted');
@@ -2264,6 +2289,9 @@ async function setupCalendarPage() {
     const filters = document.getElementById('calendar-filters');
     const professionalFilter = document.getElementById('calendar-professional');
     const specialtyFilter = document.getElementById('calendar-specialty');
+    const locationFilter = document.getElementById('calendar-location');
+    const locationFilterWrap = document.getElementById('calendar-location-wrap');
+    const personalToggle = document.getElementById('calendar-personal-toggle');
     const statusFilter = document.getElementById('calendar-status-filter');
     const selection = document.getElementById('calendar-selection');
     const selectionTitle = document.getElementById('calendar-selection-title');
@@ -2275,6 +2303,8 @@ async function setupCalendarPage() {
     let timeZone = '';
     let appointments = [];
     let selectedDate = '';
+    let personalMode = false;
+    let personalAvailable = false;
 
     const dateFromKey = (key) => new Date(`${key}T00:00:00Z`);
     const dateKey = (date) => date.toISOString().slice(0, 10);
@@ -2338,15 +2368,17 @@ async function setupCalendarPage() {
         event.className = `vitalis-calendar-event vitalis-calendar-event-${item.status.replaceAll('_', '-')}`;
         if (compact) event.classList.add('is-compact');
         event.dataset.consultaId = String(item.id);
-        event.setAttribute('aria-label', `${item.inicio_local.slice(11, 16)}, ${item.paciente_nome}, ${meta[0]}`);
+        event.setAttribute('aria-label', item.bloqueio_pessoal
+            ? `${item.inicio_local.slice(11, 16)}, horário indisponível`
+            : `${item.inicio_local.slice(11, 16)}, ${item.paciente_nome}, ${meta[0]}`);
         const time = document.createElement('strong');
         time.textContent = `${item.inicio_local.slice(11, 16)}–${item.fim_local.slice(11, 16)}`;
-        const patient = document.createElement('span'); patient.textContent = item.paciente_nome;
+        const patient = document.createElement('span'); patient.textContent = item.bloqueio_pessoal ? 'Indisponível' : item.paciente_nome;
         const details = document.createElement('small');
-        details.textContent = `${item.profissional_nome}${item.especialidade_nome ? ` · ${item.especialidade_nome}` : ''}`;
+        details.textContent = item.bloqueio_pessoal ? '' : `${item.profissional_nome}${item.especialidade_nome ? ` · ${item.especialidade_nome}` : ''}`;
         const badge = document.createElement('span'); badge.className = `vitalis-status ${meta[1]}`; badge.textContent = meta[0];
         event.append(time, patient, details, badge);
-        event.addEventListener('click', () => openAppointment(item));
+        if (!item.bloqueio_pessoal) event.addEventListener('click', () => openAppointment(item));
         return event;
     }
 
@@ -2511,7 +2543,7 @@ async function setupCalendarPage() {
 
     async function loadCalendar() {
         const period = currentPeriod();
-        const key = [view, period.start, period.end, professionalFilter.value, specialtyFilter.value, statusFilter.value].join(':');
+        const key = [view, period.start, period.end, professionalFilter.value, specialtyFilter.value, locationFilter?.value || '', statusFilter.value, personalMode].join(':');
         const ticket = gate.begin(key);
         grid.setAttribute('aria-busy', 'true');
         const params = new URLSearchParams({
@@ -2519,11 +2551,22 @@ async function setupCalendarPage() {
         });
         if (professionalFilter.value) params.set('profissional_id', professionalFilter.value);
         if (specialtyFilter.value) params.set('especialidade_id', specialtyFilter.value);
+        if (!personalMode && locationFilter?.value) params.set('consultorio_local_id', locationFilter.value);
         try {
-            const data = await apiRequest(`/consultas/calendario?${params}`);
+            const endpoint = personalMode ? '/consultas/agenda-pessoal' : '/consultas/calendario';
+            const data = await apiRequest(`${endpoint}?${params}`);
             if (!gate.isCurrent(ticket, key)) return;
-            appointments = data.consultas; renderCalendar();
-            showMessage(status, `${appointments.length} consulta(s) no período selecionado.`, 'muted');
+            appointments = data.consultas || [];
+            if (personalMode) {
+                const unavailable = (data.horarios_indisponiveis || []).map((item, index) => ({
+                    id: `indisponivel-${index}`, inicio_local: item.inicio_local, fim_local: item.fim_local,
+                    paciente_nome: 'Indisponível', profissional_nome: '', especialidade_nome: '',
+                    status: 'confirmada', bloqueio_pessoal: true
+                }));
+                appointments = [...appointments, ...unavailable];
+            }
+            renderCalendar();
+            showMessage(status, `${appointments.length} compromisso(s) no período selecionado.`, 'muted');
         } catch (error) {
             if (!gate.isCurrent(ticket, key)) return;
             grid.setAttribute('aria-busy', 'false'); showMessage(status, error.message);
@@ -2545,6 +2588,13 @@ async function setupCalendarPage() {
         document.getElementById('calendar-timezone').textContent = timeZone;
         context.profissionais.forEach((item) => professionalFilter.append(new Option(item.nome_exibicao, String(item.id))));
         context.especialidades.forEach((item) => specialtyFilter.append(new Option(item.nome, String(item.id))));
+        const locations = Array.isArray(context.locais) ? context.locais : [];
+        if (practice && locationFilter) {
+            locationFilterWrap.hidden = false;
+            locations.forEach((item) => locationFilter.append(new Option(`${item.nome} · ${item.cidade}/${item.uf}`, String(item.id))));
+        }
+        personalAvailable = Boolean(context.agenda_pessoal_disponivel) && isProfessional;
+        personalToggle.hidden = !personalAvailable;
         if (isProfessional) {
             professionalFilter.value = String(context.professional_id);
             professionalFilter.disabled = true;
@@ -2566,9 +2616,22 @@ async function setupCalendarPage() {
     });
     document.getElementById('calendar-today').addEventListener('click', () => { referenceDate = today; loadCalendar(); });
     filters.addEventListener('submit', (event) => { event.preventDefault(); loadCalendar(); });
+    locationFilter?.addEventListener('change', loadCalendar);
+    personalToggle.addEventListener('click', () => {
+        if (!personalAvailable) return;
+        personalMode = !personalMode;
+        personalToggle.setAttribute('aria-pressed', String(personalMode));
+        personalToggle.classList.toggle('active', personalMode);
+        filters.hidden = personalMode;
+        document.getElementById('calendar-privacy-note').textContent = personalMode
+            ? 'Compromissos de outros contextos são exibidos somente como horários indisponíveis.'
+            : 'A agenda exibe somente consultas autorizadas da clínica ativa.';
+        loadCalendar();
+    });
     document.getElementById('calendar-clear-filters').addEventListener('click', () => {
         filters.reset();
         if (isProfessional) professionalFilter.value = professionalFilter.options[1]?.value || '';
+        if (locationFilter) locationFilter.value = '';
         loadCalendar();
     });
     document.getElementById('calendar-close-selection').addEventListener('click', () => {
@@ -2604,6 +2667,10 @@ async function setupAppointmentsPage() {
     const patientSelect = document.getElementById('consulta-paciente');
     const specialtySelect = document.getElementById('consulta-especialidade');
     const professionalSelect = document.getElementById('consulta-profissional');
+    const appointmentLocalWrap = document.getElementById('consulta-local-wrap');
+    const appointmentLocal = document.getElementById('consulta-local');
+    const filterLocalWrap = document.getElementById('agenda-local-filter-wrap');
+    const filterLocal = document.getElementById('agenda-filtro-local');
     const dateInput = document.getElementById('consulta-data');
     const durationSelect = document.getElementById('consulta-duracao');
     const slotSelect = document.getElementById('consulta-horario');
@@ -2620,6 +2687,8 @@ async function setupAppointmentsPage() {
     const slotsGate = VitalisCore.createLatestRequestGate();
     const listGate = VitalisCore.createLatestRequestGate();
     let specialties = [];
+    const practice = clinic.tipo_contexto === 'consultorio';
+    let locations = [];
     let editingId = null;
     let editingVersion = null;
     let page = 1;
@@ -2695,7 +2764,13 @@ async function setupAppointmentsPage() {
             slotSelect.disabled = true;
             return;
         }
-        const key = `${professionalId}:${specialtyId}:${dateInput.value}:${durationSelect.value}`;
+        if (practice && !appointmentLocal.value) {
+            slotSelect.replaceChildren(new Option('Selecione o local de atendimento', ''));
+            slotSelect.disabled = true;
+            return;
+        }
+        const locationId = appointmentLocal?.value || '';
+        const key = `${professionalId}:${specialtyId}:${dateInput.value}:${durationSelect.value}:${locationId}`;
         const ticket = slotsGate.begin(key);
         slotSelect.replaceChildren(new Option('Consultando horários...', ''));
         slotSelect.disabled = true;
@@ -2704,6 +2779,7 @@ async function setupAppointmentsPage() {
                 profissional_id: professionalId, especialidade_id: specialtyId,
                 data: dateInput.value, duracao_minutos: durationSelect.value
             });
+            if (locationId) params.set('consultorio_local_id', locationId);
             const data = await apiRequest(`/consultas/horarios?${params}`);
             if (!slotsGate.isCurrent(ticket, key)) return;
             slotSelect.replaceChildren(new Option(
@@ -2757,6 +2833,7 @@ async function setupAppointmentsPage() {
         editingVersion = Number(item.versao);
         patientSelect.replaceChildren(new Option(item.paciente_nome, String(item.paciente_id), true, true));
         patientSelect.disabled = true;
+        if (practice && item.consultorio_local_id) appointmentLocal.value = String(item.consultorio_local_id);
         specialtySelect.value = String(item.especialidade_id || '');
         fillProfessionals(item.profissional_id);
         dateInput.value = item.inicio_local.slice(0, 10);
@@ -2795,7 +2872,8 @@ async function setupAppointmentsPage() {
             const values = [
                 ['Data', `${item.inicio_local.slice(8, 10)}/${item.inicio_local.slice(5, 7)}/${item.inicio_local.slice(0, 4)} ${item.inicio_local.slice(11, 16)}`],
                 ['Paciente', item.paciente_nome],
-                ['Atendimento', `${item.profissional_nome}${item.especialidade_nome ? ` — ${item.especialidade_nome}` : ''}`]
+                ['Atendimento', `${item.profissional_nome}${item.especialidade_nome ? ` — ${item.especialidade_nome}` : ''}`],
+                ['Local', item.local_nome || 'Local não informado']
             ];
             values.forEach(([label, value]) => { const cell = tableCell(value); cell.dataset.label = label; row.append(cell); });
             const status = document.createElement('td'); status.dataset.label = 'Situação';
@@ -2842,7 +2920,7 @@ async function setupAppointmentsPage() {
     }
 
     async function loadAgenda() {
-        const key = `${page}:${document.getElementById('agenda-data-inicio').value}:${document.getElementById('agenda-data-fim').value}:${document.getElementById('agenda-filtro-status').value}`;
+        const key = `${page}:${document.getElementById('agenda-data-inicio').value}:${document.getElementById('agenda-data-fim').value}:${document.getElementById('agenda-filtro-status').value}:${filterLocal?.value || ''}`;
         const ticket = listGate.begin(key);
         const params = new URLSearchParams({
             data_inicio: document.getElementById('agenda-data-inicio').value,
@@ -2850,6 +2928,7 @@ async function setupAppointmentsPage() {
             status: document.getElementById('agenda-filtro-status').value,
             pagina: String(page), limite: String(limit)
         });
+        if (filterLocal?.value) params.set('consultorio_local_id', filterLocal.value);
         try {
             const data = await apiRequest(`/consultas/gestao?${params}`);
             if (!listGate.isCurrent(ticket, key)) return;
@@ -2871,7 +2950,16 @@ async function setupAppointmentsPage() {
     try {
         const context = await apiRequest('/consultas/contexto');
         specialties = context.especialidades;
+        locations = Array.isArray(context.locais) ? context.locais : [];
         document.getElementById('agenda-timezone').textContent = context.timezone;
+        if (practice) {
+            appointmentLocalWrap.hidden = false; appointmentLocal.required = true;
+            filterLocalWrap.hidden = false;
+            locations.forEach((item) => {
+                appointmentLocal.append(new Option(`${item.nome} · ${item.cidade}/${item.uf}`, String(item.id)));
+                filterLocal.append(new Option(`${item.nome} · ${item.cidade}/${item.uf}`, String(item.id)));
+            });
+        }
         const dateParts = new Intl.DateTimeFormat('en-US', {
             timeZone: context.timezone, year: 'numeric', month: '2-digit', day: '2-digit'
         }).formatToParts(new Date()).reduce((parts, item) => {
@@ -2890,16 +2978,21 @@ async function setupAppointmentsPage() {
     patientSearch.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); searchPatients(); } });
     patientSearch.addEventListener('input', () => patientSearchGate.invalidate());
     specialtySelect.addEventListener('change', () => { fillProfessionals(); });
-    [professionalSelect, dateInput, durationSelect].forEach((control) => control.addEventListener('change', loadSlots));
+    [professionalSelect, dateInput, durationSelect, appointmentLocal].filter(Boolean).forEach((control) => control.addEventListener('change', loadSlots));
+    filterLocal?.addEventListener('change', () => { page = 1; loadAgenda(); });
     cancelReschedule.addEventListener('click', resetForm);
     form.addEventListener('submit', async (event) => {
         event.preventDefault();
         if (!mutationLock.tryBegin()) return;
+        if (practice && !appointmentLocal.value) {
+            mutationLock.end(); showMessage(formStatus, 'Selecione o local de atendimento.'); return;
+        }
         setBusy(true);
         const payload = {
             paciente_id: Number(patientSelect.value), especialidade_id: Number(specialtySelect.value),
             profissional_id: Number(professionalSelect.value), inicio_local: slotSelect.value,
             duracao_minutos: Number(durationSelect.value),
+            ...(practice ? { consultorio_local_id: Number(appointmentLocal.value) } : {}),
             ...(editingId ? { versao: editingVersion } : {})
         };
         try {
