@@ -747,3 +747,11 @@ html, body.vitalis-dashboard-body {
     .vitalis-availability-context { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .vitalis-availability-context .vitalis-timezone-note { grid-column: 1 / -1; }
 }
+
+
+/* Clear, readable entries for the calendar list and location labels. */
+.vitalis-calendar-location { display: inline-flex !important; width: fit-content; margin-top: .25rem; padding: .12rem .45rem; border: 1px solid #c8dcf2; border-radius: 999px; color: #174f83 !important; background: #edf5fd; font-size: .68rem !important; font-weight: 650; }
+.vitalis-calendar-list { display: grid; gap: .55rem; max-width: 54rem; margin-inline: auto; }
+.vitalis-calendar-list-date { margin: 1rem 0 .25rem; color: var(--vitalis-navy); font-size: .95rem; text-transform: capitalize; }
+.vitalis-calendar-list-date:first-child { margin-top: 0; }
+.vitalis-calendar-list .vitalis-calendar-event { padding: .75rem .9rem; }
