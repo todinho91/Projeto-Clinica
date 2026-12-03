@@ -492,7 +492,7 @@ test('MySQL 8 valida concorrência, transições, rollback e isolamento da agend
             query: { data_inicio: '2032-05-10', data_fim: '2032-05-16', status: 'todos' }
         }, auroraCalendar);
         assert.equal(auroraCalendar.statusCode, 200);
-        assert.equal(auroraCalendar.body.consultas.some((item) => item.id === appointmentId
+        assert.equal(auroraCalendar.body.consultas.some((item) => item.id === secondAppointment.body.id
             && item.paciente_nome === 'Paciente Aurora'), true);
 
         const horizonteCalendar = response();
