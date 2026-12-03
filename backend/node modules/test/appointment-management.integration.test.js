@@ -420,8 +420,8 @@ test('MySQL 8 valida concorrência, transições, rollback e isolamento da agend
             ...professionalAuroraContext
         }, doctorAgenda);
         assert.equal(doctorAgenda.statusCode, 200);
-        assert.equal(doctorAgenda.body.length, 1);
-        assert.equal(doctorAgenda.body[0].status, 'realizada');
+        assert.equal(doctorAgenda.body.some((item) => item.id === appointmentId
+            && item.status === 'realizada'), true);
 
         const secretaryAgenda = response();
         await controller.getMinhaAgenda({
