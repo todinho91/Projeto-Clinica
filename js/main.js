@@ -2373,8 +2373,10 @@ async function setupCalendarPage() {
             ? `${item.inicio_local.slice(11, 16)}, horário indisponível`
             : `${item.inicio_local.slice(11, 16)}, ${item.paciente_nome}, ${meta[0]}`);
         const time = document.createElement('strong');
-        time.textContent = `${item.inicio_local.slice(11, 16)}–${item.fim_local.slice(11, 16)}`;
-        const patient = document.createElement('span'); patient.textContent = item.bloqueio_pessoal ? 'Indisponível' : item.paciente_nome;
+        time.textContent = item.bloqueio_pessoal
+            ? `Indisponível · ${item.inicio_local.slice(11, 16)}–${item.fim_local.slice(11, 16)}`
+            : `${item.inicio_local.slice(11, 16)}–${item.fim_local.slice(11, 16)}`;
+        const patient = document.createElement('span'); patient.textContent = item.paciente_nome;
         const details = document.createElement('small');
         details.textContent = item.bloqueio_pessoal ? '' : `${item.profissional_nome}${item.especialidade_nome ? ` · ${item.especialidade_nome}` : ''}`;
         const local = document.createElement('small'); local.className = 'vitalis-calendar-location';
