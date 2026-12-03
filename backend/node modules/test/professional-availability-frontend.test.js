@@ -58,6 +58,27 @@ test('formulário de bloqueio é capturado antes dos awaits e reiniciado pela re
     assert.match(setup, /blockForm\.addEventListener\('submit'/);
     assert.match(setup, /blockForm\.reset\(\)/);
     assert.doesNotMatch(setup, /event\.currentTarget\.reset\(\)/);
-    assert.match(setup, /loadGate\.isCurrent\(ticket, professionalSelect\.value\)/);
+    assert.match(setup, /loadGate\.isCurrent\(ticket, `\$\{professionalSelect\.value\}:\$\{locationSelect\?\.value \|\| ''\}`\)/);
     assert.match(setup, /setProtectedControlsDisabled\(true\)/);
+});
+
+
+test('agenda multilocal exige seleção explícita, filtra por local e envia a reserva', async () => {
+    const main = await fs.readFile(path.join(root, 'js', 'main.js'), 'utf8');
+    const setup = main.slice(main.indexOf('async function setupAppointmentsPage()'), main.indexOf('async function setupPatientsPage()'));
+    assert.match(setup, /appointmentLocalWrap\.hidden = false; appointmentLocal\.required = true/);
+    assert.match(setup, /params\.set\('consultorio_local_id', appointmentLocal\.value\)/);
+    assert.match(setup, /consultorio_local_id: Number\(appointmentLocal\.value\)/);
+    assert.match(setup, /params\.set\('consultorio_local_id', filterLocal\.value\)/);
+    assert.match(setup, /item\.local_nome \|\| 'Local não informado'/);
+});
+
+test('calendário oferece local, modos dia semana mês e lista sem inserir conteúdo por HTML', async () => {
+    const main = await fs.readFile(path.join(root, 'js', 'main.js'), 'utf8');
+    const html = await fs.readFile(path.join(root, 'calendario.html'), 'utf8');
+    const setup = main.slice(main.indexOf('async function setupCalendarPage()'), main.indexOf('async function setupAppointmentsPage()'));
+    assert.match(html, /data-calendar-view="list"/);
+    assert.match(setup, /locationFilter\?\.value\) params\.set\('consultorio_local_id'/);
+    assert.match(setup, /view === 'list'/);
+    assert.match(setup, /local\.textContent = item\.local_nome/);
 });
