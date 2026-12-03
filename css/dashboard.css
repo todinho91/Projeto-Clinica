@@ -755,3 +755,6 @@ html, body.vitalis-dashboard-body {
 .vitalis-calendar-list-date { margin: 1rem 0 .25rem; color: var(--vitalis-navy); font-size: .95rem; text-transform: capitalize; }
 .vitalis-calendar-list-date:first-child { margin-top: 0; }
 .vitalis-calendar-list .vitalis-calendar-event { padding: .75rem .9rem; }
+
+.vitalis-calendar-location { border-color: color-mix(in srgb, var(--vitalis-location-color), white 58%); color: var(--vitalis-location-color) !important; background: color-mix(in srgb, var(--vitalis-location-color), white 92%); }
+.vitalis-calendar-location::before { width: .45rem; height: .45rem; margin: 0 .35rem 0 0; border-radius: 50%; background: var(--vitalis-location-color); content: ''; }
