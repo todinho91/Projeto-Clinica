@@ -31,7 +31,12 @@ function transaction(t, handler) {
         commit: t.mock.fn(async () => {}),
         rollback: t.mock.fn(async () => {}),
         release: t.mock.fn(),
-        execute: t.mock.fn(handler)
+        execute: t.mock.fn(async (sql, params) => {
+            if (/FROM identidades_profissionais/.test(sql)) return [[]];
+            if (/INSERT IGNORE INTO agenda_profissional_mutex/.test(sql)) return [{ affectedRows: 1 }];
+            if (/SELECT chave FROM agenda_profissional_mutex/.test(sql)) return [[{ chave: params[0] }]];
+            return handler(sql, params);
+        })
     };
 }
 
@@ -113,7 +118,7 @@ test('secretaria agenda no tenant autenticado com transação, histórico e audi
     const connection = transaction(t, async (sql, params) => {
         if (/SELECT cu\.papel/.test(sql)) return [[{ papel: 'secretaria' }]];
         if (/SELECT id, timezone FROM clinicas/.test(sql)) return [[{ id: 11, timezone: 'America/Sao_Paulo' }]];
-        if (/SELECT p\.id, p\.nome_exibicao/.test(sql)) return [[{ id: 8, especialidade_id: 5 }]];
+        if (/SELECT p\.id, p\.usuario_id/.test(sql)) return [[{ id: 8, especialidade_id: 5 }]];
         if (/SELECT id, nome FROM pacientes/.test(sql)) return [[{ id: 44, nome: 'Paciente Sintético' }]];
         if (/FROM disponibilidades_profissional/.test(sql)) {
             return [[{ tipo: 'atendimento', inicio: '08:00', fim: '12:00' }]];
@@ -134,7 +139,7 @@ test('secretaria agenda no tenant autenticado com transação, histórico e audi
     }, res);
     assert.equal(res.statusCode, 201);
     assert.deepEqual(insertParams.slice(0, 4), [11, 44, 8, 5]);
-    assert.deepEqual(insertParams.slice(4, 6), [
+    assert.deepEqual(insertParams.slice(5, 7), [
         '2032-01-05 12:00:00.000', '2032-01-05 12:30:00.000'
     ]);
     assert.equal(connection.commit.mock.callCount(), 1);
@@ -147,7 +152,7 @@ test('paciente ou profissional inativo encerra a transação sem inserir', async
     const connection = transaction(t, async (sql) => {
         if (/SELECT cu\.papel/.test(sql)) return [[{ papel: 'secretaria' }]];
         if (/SELECT id, timezone FROM clinicas/.test(sql)) return [[{ id: 11, timezone: 'America/Sao_Paulo' }]];
-        if (/SELECT p\.id, p\.nome_exibicao/.test(sql)) return [[]];
+        if (/SELECT p\.id, p\.usuario_id/.test(sql)) return [[]];
         if (/SELECT id, nome FROM pacientes/.test(sql)) return [[{ id: 44 }]];
         throw new Error('nenhuma escrita deveria ocorrer');
     });
@@ -166,7 +171,7 @@ test('falha na auditoria desfaz consulta e histórico parciais', async (t) => {
     const connection = transaction(t, async (sql) => {
         if (/SELECT cu\.papel/.test(sql)) return [[{ papel: 'administrador' }]];
         if (/SELECT id, timezone FROM clinicas/.test(sql)) return [[{ id: 11, timezone: 'America/Sao_Paulo' }]];
-        if (/SELECT p\.id, p\.nome_exibicao/.test(sql)) return [[{ id: 8, especialidade_id: 5 }]];
+        if (/SELECT p\.id, p\.usuario_id/.test(sql)) return [[{ id: 8, especialidade_id: 5 }]];
         if (/SELECT id, nome FROM pacientes/.test(sql)) return [[{ id: 44 }]];
         if (/FROM disponibilidades_profissional/.test(sql)) return [[{ tipo: 'atendimento', inicio: '08:00', fim: '12:00' }]];
         if (/FROM bloqueios_profissional/.test(sql) || /SELECT id FROM consultas/.test(sql)) return [[]];
@@ -217,7 +222,7 @@ test('reagendamento revalida profissional e disponibilidade antes de atualizar',
     const connection = transaction(t, async (sql) => {
         if (/SELECT cu\.papel/.test(sql)) return [[{ papel: 'administrador' }]];
         if (/SELECT id, timezone FROM clinicas/.test(sql)) return [[{ id: 11, timezone: 'America/Sao_Paulo' }]];
-        if (/SELECT p\.id, p\.nome_exibicao/.test(sql)) return [[{ id: 8, especialidade_id: 5 }]];
+        if (/SELECT p\.id, p\.usuario_id/.test(sql)) return [[{ id: 8, especialidade_id: 5 }]];
         if (/FROM consultas c/.test(sql)) return [[{
             id: 123, paciente_id: 44, profissional_id: 8, especialidade_id: 5,
             inicio_em: '2032-01-05 12:00:00.000', fim_em: '2032-01-05 12:30:00.000',
@@ -243,7 +248,7 @@ test('reagendamento revalida profissional e disponibilidade antes de atualizar',
     assert.equal(res.statusCode, 200);
     assert.equal(connection.commit.mock.callCount(), 1);
     const calls = connection.execute.mock.calls.map((call) => call.arguments[0]);
-    assert.ok(calls.findIndex((sql) => /SELECT p\.id, p\.nome_exibicao/.test(sql))
+    assert.ok(calls.findIndex((sql) => /SELECT p\.id, p\.usuario_id/.test(sql))
         < calls.findIndex((sql) => /FROM consultas c/.test(sql)));
     assert.equal(calls.some((sql) => /consultas_historico/.test(sql)), true);
     assert.equal(calls.some((sql) => /UPDATE confirmacoes_consulta/.test(sql)), true);
@@ -253,7 +258,7 @@ test('ID de paciente de outra clínica é recusado antes de inserir consulta', a
     const connection = transaction(t, async (sql, params) => {
         if (/SELECT cu\.papel/.test(sql)) return [[{ papel: 'secretaria' }]];
         if (/SELECT id, timezone FROM clinicas/.test(sql)) return [[{ id: 11, timezone: 'America/Sao_Paulo' }]];
-        if (/SELECT p\.id, p\.nome_exibicao/.test(sql)) return [[{ id: 8, especialidade_id: 5 }]];
+        if (/SELECT p\.id, p\.usuario_id/.test(sql)) return [[{ id: 8, especialidade_id: 5 }]];
         if (/SELECT id, nome FROM pacientes/.test(sql)) {
             assert.equal(params[0], 11);
             assert.equal(params.at(-1), 99);
@@ -548,7 +553,7 @@ test('reagendamento rejeita troca de paciente e paciente original inativo', asyn
         const connection = transaction(t, async (sql) => {
             if (/SELECT cu\.papel/.test(sql)) return [[{ papel: 'administrador' }]];
             if (/SELECT id, timezone FROM clinicas/.test(sql)) return [[{ id: 11, timezone: 'America/Sao_Paulo' }]];
-            if (/SELECT p\.id, p\.nome_exibicao/.test(sql)) return [[{ id: 8, especialidade_id: 5 }]];
+            if (/SELECT p\.id, p\.usuario_id/.test(sql)) return [[{ id: 8, especialidade_id: 5 }]];
             if (/FROM consultas c/.test(sql)) return [[baseAppointment]];
             if (/SELECT id, nome FROM pacientes/.test(sql)) return [[]];
             throw new Error('nenhuma atualização deveria ocorrer');

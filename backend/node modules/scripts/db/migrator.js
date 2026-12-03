@@ -9,6 +9,48 @@ function checksum(sql) {
     return createHash('sha256').update(sql, 'utf8').digest('hex');
 }
 
+function splitSqlStatements(sql) {
+    const statements = [];
+    let start = 0;
+    let quote = null;
+    let lineComment = false;
+    let blockComment = false;
+    for (let index = 0; index < sql.length; index += 1) {
+        const char = sql[index]; const next = sql[index + 1];
+        if (lineComment) {
+            if (char === '\n') lineComment = false;
+            continue;
+        }
+        if (blockComment) {
+            if (char === '*' && next === '/') { blockComment = false; index += 1; }
+            continue;
+        }
+        if (quote) {
+            if (char === '\\') { index += 1; continue; }
+            if (char === quote) {
+                if (next === quote) { index += 1; continue; }
+                quote = null;
+            }
+            continue;
+        }
+        if (char === '-' && next === '-' && (index + 2 === sql.length || /\s/.test(sql[index + 2]))) {
+            lineComment = true; index += 1; continue;
+        }
+        if (char === '#') { lineComment = true; continue; }
+        if (char === '/' && next === '*') { blockComment = true; index += 1; continue; }
+        if (char === "'" || char === '"' || char === '`') { quote = char; continue; }
+        if (char === ';') {
+            const statement = sql.slice(start, index).trim();
+            if (statement) statements.push(statement);
+            start = index + 1;
+        }
+    }
+    const last = sql.slice(start).trim();
+    if (last) statements.push(last);
+    if (quote || blockComment) throw new Error('SQL de migration contém literal ou comentário incompleto.');
+    return statements;
+}
+
 async function loadMigrations(migrationsDir) {
     const entries = await fs.readdir(migrationsDir, { withFileTypes: true });
     const files = entries
@@ -64,7 +106,7 @@ async function assertClean017(connection) {
          AND TABLE_NAME IN ('prontuario_chaves','prontuario_envelopes','prontuario_negativas')) AS tables_present,
         (SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE()
          AND CONSTRAINT_NAME IN ('chk_prontuario_sem_texto_puro','fk_prontuario_profissional_autor')) AS constraints_present,
-        (SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE()
+        (SELECT COUNT(DISTINCT INDEX_NAME) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE()
          AND TABLE_NAME='profissionais' AND INDEX_NAME='uk_profissionais_prontuario_autor') AS indexes_present,
         (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()
          AND TABLE_NAME='prontuario_versoes' AND COLUMN_NAME IN ('conteudo','autor_snapshot') AND IS_NULLABLE='NO') AS original_columns
@@ -76,6 +118,35 @@ async function assertClean017(connection) {
     }
     const [versions]=await connection.query('SELECT 1 FROM prontuario_versoes LIMIT 1');
     if (versions.length) throw new Error('MIGRATION_017_LEGACY: versões existentes exigem conversão autorizada.');
+}
+
+async function inspect019(connection) {
+    const [rows] = await connection.query(`
+        SELECT
+        (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()
+         AND (((TABLE_NAME='consultas' AND COLUMN_NAME='consultorio_local_id')
+                OR (TABLE_NAME='disponibilidades_profissional' AND COLUMN_NAME='consultorio_local_id')
+                OR (TABLE_NAME='consultas_historico' AND COLUMN_NAME IN ('local_anterior_id','local_novo_id')))
+               AND IS_NULLABLE='YES'
+           OR (TABLE_NAME='disponibilidades_profissional' AND COLUMN_NAME='consultorio_local_key'
+               AND EXTRA LIKE '%GENERATED%'))) AS columns_present,
+        (SELECT COUNT(DISTINCT CONCAT(TABLE_NAME, ':', INDEX_NAME)) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE()
+         AND ((TABLE_NAME='consultas' AND INDEX_NAME='idx_consultas_local_periodo')
+           OR (TABLE_NAME='disponibilidades_profissional' AND INDEX_NAME IN ('uk_disponibilidade_local_intervalo','idx_disponibilidade_local_grade'))
+           OR (TABLE_NAME='consultas_historico' AND INDEX_NAME IN ('idx_consultas_historico_local_ant','idx_consultas_historico_local_novo')))) AS indexes_present,
+        (SELECT COUNT(DISTINCT CONSTRAINT_NAME) FROM information_schema.KEY_COLUMN_USAGE
+         WHERE TABLE_SCHEMA=DATABASE() AND REFERENCED_TABLE_NAME='consultorio_locais'
+         AND CONSTRAINT_NAME IN ('fk_consultas_local','fk_disponibilidade_local',
+           'fk_consultas_historico_local_ant','fk_consultas_historico_local_novo')) AS constraints_present,
+        (SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()
+         AND TABLE_NAME IN ('agenda_profissional_mutex','bloqueios_pessoais_profissional','auditoria_agenda_pessoal')) AS tables_present
+    `);
+    const state = rows[0];
+    const counts = [Number(state.columns_present), Number(state.indexes_present),
+        Number(state.constraints_present), Number(state.tables_present)];
+    if (counts.every((count) => count === 0)) return 'clean';
+    if (counts[0] === 5 && counts[1] === 5 && counts[2] === 4 && counts[3] === 3) return 'complete';
+    return 'partial';
 }
 
 async function runMigrations({ connection, migrationsDir, logger = console }) {
@@ -104,7 +175,24 @@ async function runMigrations({ connection, migrationsDir, logger = console }) {
             }
 
             if (migration.version === '017_clinical_record_encryption.sql') await assertClean017(connection);
-            await connection.query(migration.sql);
+            if (migration.version === '019_multilocation_agenda.sql') {
+                const state = await inspect019(connection);
+                if (state === 'partial') {
+                    throw new Error('MIGRATION_019_PARTIAL: DDL incompleto; restaure o snapshot validado do schema anterior e investigue antes de continuar.');
+                }
+                if (state === 'complete') {
+                    await connection.execute(
+                        'INSERT INTO schema_migrations (version, checksum) VALUES (?, ?)',
+                        [migration.version, migration.checksum]
+                    );
+                    appliedNow.push(migration.version);
+                    logger.info(`Ledger da migration recuperado: ${migration.version}`);
+                    continue;
+                }
+            }
+            for (const statement of splitSqlStatements(migration.sql)) {
+                await connection.query(statement);
+            }
             await connection.execute(
                 'INSERT INTO schema_migrations (version, checksum) VALUES (?, ?)',
                 [migration.version, migration.checksum]
@@ -122,6 +210,7 @@ async function runMigrations({ connection, migrationsDir, logger = console }) {
 module.exports = {
     LOCK_NAME,
     checksum,
+    splitSqlStatements,
     loadMigrations,
     runMigrations
 };

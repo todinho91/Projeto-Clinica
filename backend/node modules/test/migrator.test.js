@@ -3,7 +3,14 @@ const { promises: fs } = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
-const { runMigrations } = require('../scripts/db/migrator');
+const { runMigrations, splitSqlStatements } = require('../scripts/db/migrator');
+
+test('executor divide DDL sequencialmente sem partir literais ou comentários', () => {
+    assert.deepEqual(splitSqlStatements(`-- comentário; ignorado\nCREATE TABLE a (v VARCHAR(20) DEFAULT 'a;b');\n/* ; */ ALTER TABLE a ADD COLUMN c INT;`), [
+        "-- comentário; ignorado\nCREATE TABLE a (v VARCHAR(20) DEFAULT 'a;b')",
+        '/* ; */ ALTER TABLE a ADD COLUMN c INT'
+    ]);
+});
 
 class FakeMigrationConnection {
     constructor() {

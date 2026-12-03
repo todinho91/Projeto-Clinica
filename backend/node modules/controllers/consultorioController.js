@@ -1,5 +1,6 @@
 const pool = require('../config/database');
 const { professionalIdentity } = require('../support/professional-identity');
+const { acquireProfessionalAgendaMutex } = require('../support/agenda-mutex');
 
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const UF = /^[A-Z]{2}$/;
@@ -38,7 +39,8 @@ async function ownerContext(executor, clinicId, userId, lock = false) {
         SELECT cp.clinica_id, cp.titular_usuario_id, cp.status,
                c.nome, c.slug, c.timezone, c.status AS clinica_status,
                cu.status AS vinculo_status, cu.papel, u.status AS usuario_status,
-               p.id AS profissional_id, p.status AS profissional_status
+               p.id AS profissional_id, p.usuario_id, p.status AS profissional_status,
+               ip.status_verificacao AS identidade_status
         FROM consultorios_profissionais cp
         JOIN clinicas c ON c.id = cp.clinica_id
         JOIN clinica_usuarios cu ON cu.clinica_id = cp.clinica_id
@@ -393,21 +395,50 @@ exports.updateLocationStatus = async (req, res) => {
     try {
         connection = await pool.getConnection();
         await connection.beginTransaction();
-        if (!await ownerContext(connection, req.tenant.clinicId, req.userId, true)) {
+        const owner = await ownerContext(connection, req.tenant.clinicId, req.userId, true);
+        if (!owner) {
             await connection.rollback();
             return res.status(403).json({ error: 'Acesso restrito ao titular do consultório.' });
         }
-        const [result] = await connection.execute(`
-            UPDATE consultorio_locais SET status = ? WHERE clinica_id = ? AND id = ?
-        `, [status, req.tenant.clinicId, locationId]);
-        if (result.affectedRows !== 1) {
+        await acquireProfessionalAgendaMutex(connection, req.tenant.clinicId,
+            Number(owner.profissional_id), owner);
+        const [locations] = await connection.execute(`
+            SELECT id, status FROM consultorio_locais
+            WHERE clinica_id = ? AND id = ? LIMIT 1 FOR UPDATE
+        `, [req.tenant.clinicId, locationId]);
+        if (!locations[0]) {
             await connection.rollback();
             return res.status(404).json({ error: 'Local não encontrado no consultório ativo.' });
         }
+        let schedulesInactivated = 0;
+        if (status === 'inativo' && locations[0].status !== 'inativo') {
+            const [futureAppointments] = await connection.execute(`
+                SELECT id FROM consultas
+                WHERE clinica_id = ? AND consultorio_local_id = ?
+                  AND status IN ('agendada', 'confirmada') AND fim_em > UTC_TIMESTAMP(6)
+                LIMIT 1 FOR UPDATE
+            `, [req.tenant.clinicId, locationId]);
+            if (futureAppointments.length) {
+                await connection.rollback();
+                return res.status(409).json({
+                    error: 'Este local possui consultas futuras. Reagende ou cancele-as antes de desativar.'
+                });
+            }
+            const [scheduleUpdate] = await connection.execute(`
+                UPDATE disponibilidades_profissional SET status = 'inativo'
+                WHERE clinica_id = ? AND consultorio_local_id = ? AND status = 'ativo'
+            `, [req.tenant.clinicId, locationId]);
+            schedulesInactivated = Number(scheduleUpdate.affectedRows || 0);
+        }
+        await connection.execute(`
+            UPDATE consultorio_locais SET status = ? WHERE clinica_id = ? AND id = ?
+        `, [status, req.tenant.clinicId, locationId]);
         await connection.execute(`
             INSERT INTO auditoria (clinica_id, usuario_id, acao, entidade_tipo, entidade_id, metadados)
             VALUES (?, ?, 'local_atendimento_status_alterado', 'consultorio_local', ?, ?)
-        `, [req.tenant.clinicId, req.userId, locationId, JSON.stringify({ status })]);
+        `, [req.tenant.clinicId, req.userId, locationId, JSON.stringify({
+            status, disponibilidades_inativadas: schedulesInactivated
+        })]);
         await connection.commit();
         return res.status(200).json({ message: 'Situação do local atualizada.' });
     } catch (error) {

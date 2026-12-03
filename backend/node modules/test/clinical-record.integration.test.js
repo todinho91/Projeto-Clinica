@@ -102,15 +102,35 @@ test('MySQL 8: upgrade 015, API clínica, versões, concorrência, isolamento e 
         const [[empty]]=await setup.query('SELECT COUNT(*) AS total FROM prontuario_versoes');
         assert.equal(Number(empty.total),0);
         await setup.query('ALTER TABLE prontuario_versoes DROP CHECK chk_prontuario_sem_texto_puro, MODIFY autor_snapshot JSON NOT NULL, MODIFY conteudo JSON NOT NULL');
+        await fs.copyFile(path.join(migrationsDir, '017_clinical_record_encryption.sql'),
+            path.join(temp, '017_clinical_record_encryption.sql'));
+        await fs.copyFile(path.join(migrationsDir, '018_clinical_crypto_events.sql'),
+            path.join(temp, '018_clinical_crypto_events.sql'));
+        const upgradeTo018 = await runMigrations({ connection: setup, migrationsDir: temp, logger: { info() {} } });
+        assert.deepEqual(upgradeTo018.applied, ['017_clinical_record_encryption.sql', '018_clinical_crypto_events.sql']);
+        const [pre019] = await setup.query('SELECT version,checksum FROM schema_migrations ORDER BY version');
+        await setup.query('ALTER TABLE consultas ADD COLUMN consultorio_local_id BIGINT UNSIGNED NULL');
+        await assert.rejects(runMigrations({ connection: setup, migrationsDir, logger: { info() {} } }), /MIGRATION_019_PARTIAL/);
+        const [partial019Ledger] = await setup.query('SELECT version,checksum FROM schema_migrations ORDER BY version');
+        assert.deepEqual(partial019Ledger, pre019);
+        await setup.query('ALTER TABLE consultas DROP COLUMN consultorio_local_id');
         const upgrade = await runMigrations({ connection: setup, migrationsDir, logger: { info() {} } });
-        assert.deepEqual(upgrade.applied,['017_clinical_record_encryption.sql','018_clinical_crypto_events.sql']);
-        assert.equal(upgrade.skipped.length,16);
+        assert.deepEqual(upgrade.applied,[
+            '019_multilocation_agenda.sql'
+        ]);
+        assert.equal(upgrade.skipped.length,18);
+        const [[legacyRows]] = await setup.query(`
+            SELECT (SELECT COUNT(*) FROM consultas WHERE consultorio_local_id IS NOT NULL) AS assigned_appointments,
+                   (SELECT COUNT(*) FROM disponibilidades_profissional WHERE consultorio_local_id IS NOT NULL) AS assigned_schedules
+        `);
+        assert.equal(Number(legacyRows.assigned_appointments), 0);
+        assert.equal(Number(legacyRows.assigned_schedules), 0);
         assert.deepEqual(await counts(),beforeCounts);
         const [after] = await setup.query('SELECT version,checksum FROM schema_migrations ORDER BY version');
         assert.deepEqual(after.slice(0,15),before);
         const repeated = await runMigrations({ connection: setup, migrationsDir, logger: { info() {} } });
         assert.equal(repeated.applied.length,0);
-        assert.equal(repeated.skipped.length,18);
+        assert.equal(repeated.skipped.length,19);
 
         const secret = randomBytes(32).toString('hex');
         Object.assign(process.env,{ DB_HOST:config.host, DB_PORT:String(config.port), DB_USER:config.user,

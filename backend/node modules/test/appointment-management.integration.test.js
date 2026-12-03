@@ -27,6 +27,7 @@ async function resetSchema(connection, database) {
         'prontuario_envelopes', 'prontuario_chaves', 'prontuario_negativas',
         'prontuario_versoes', 'prontuario_registros',
         'pacientes_identificacao_administrativa',
+        'auditoria_agenda_pessoal', 'bloqueios_pessoais_profissional', 'agenda_profissional_mutex',
         'consultorio_delegacoes', 'consultorio_locais', 'consultorios_profissionais', 'identidades_profissionais',
         'auditoria_plataforma', 'convites_clinica', 'confirmacoes_consulta_eventos',
         'confirmacoes_consulta', 'bloqueios_profissional',
@@ -165,6 +166,99 @@ test('MySQL 8 valida concorrência, transições, rollback e isolamento da agend
         ]);
         assert.deepEqual([first.statusCode, second.statusCode].sort(), [201, 409]);
         const appointmentId = first.statusCode === 201 ? first.body.id : second.body.id;
+
+        // A synthetic verified physician may work in both a personal practice and an institution.
+        await setup.execute(`INSERT INTO identidades_profissionais
+            (usuario_id, tipo_profissional, conselho_tipo, conselho_numero, conselho_uf, status_verificacao)
+            VALUES (?, 'Médico', 'CRM', '123456', 'PR', 'verificada')`, [professionalAuroraUser]);
+        await setup.execute(`INSERT INTO consultorios_profissionais (clinica_id, titular_usuario_id, status)
+            VALUES (?, ?, 'ativo')`, [auroraId, professionalAuroraUser]);
+        const [locations] = await setup.execute(`INSERT INTO consultorio_locais
+            (clinica_id, nome, endereco_linha, cidade, uf, cep, status) VALUES
+            (?, 'Unidade Centro', 'Rua Sintética 1', 'Londrina', 'PR', '86000000', 'ativo'),
+            (?, 'Unidade Norte', 'Rua Sintética 2', 'Cambé', 'PR', '86100000', 'ativo')`, [auroraId, auroraId]);
+        const locationOne = Number(locations.insertId); const locationTwo = locationOne + 1;
+        await setup.execute(`INSERT INTO disponibilidades_profissional
+            (clinica_id, profissional_id, consultorio_local_id, dia_semana, tipo, inicio_local, fim_local, status)
+            VALUES (?, ?, ?, 1, 'atendimento', '08:00', '18:00', 'ativo'),
+                   (?, ?, ?, 1, 'atendimento', '08:00', '18:00', 'ativo')`,
+        [auroraId, auroraProfessionalId, locationOne, auroraId, auroraProfessionalId, locationTwo]);
+        const practiceRequest = {
+            ...professionalAuroraContext,
+            tenant: { ...professionalAuroraContext.tenant, isPractice: true }, workspaceOwner: true,
+            body: { paciente_id: auroraPatientId, profissional_id: auroraProfessionalId,
+                especialidade_id: auroraSpecialty, inicio_local: '2032-05-10T09:00',
+                duracao_minutos: 30, consultorio_local_id: locationTwo }
+        };
+        const conflictAcrossLocal = response();
+        await controller.agendarConsulta(practiceRequest, conflictAcrossLocal);
+        assert.equal(conflictAcrossLocal.statusCode, 409, 'a consulta antiga sem local continua bloqueando o horário');
+        const adjacentPractice = response();
+        await controller.agendarConsulta({ ...practiceRequest, body: { ...practiceRequest.body,
+            inicio_local: '2032-05-10T09:30' } }, adjacentPractice);
+        assert.equal(adjacentPractice.statusCode, 201, 'horários adjacentes não se sobrepõem');
+        await setup.execute(`INSERT INTO clinica_usuarios (clinica_id, usuario_id, papel, status)
+            VALUES (?, ?, 'profissional', 'ativo')`, [horizonteId, professionalAuroraUser]);
+        const [crossMembership] = await setup.execute(`SELECT sessao_versao FROM clinica_usuarios
+            WHERE clinica_id = ? AND usuario_id = ?`, [horizonteId, professionalAuroraUser]);
+        membershipVersionByLink.set(`${horizonteId}:${professionalAuroraUser}`, Number(crossMembership[0].sessao_versao));
+        const [crossProfile] = await setup.execute(`INSERT INTO profissionais
+            (clinica_id, usuario_id, nome_exibicao, tipo_profissional, status)
+            VALUES (?, ?, 'Profissional Aurora', 'Médico', 'ativo')`, [horizonteId, professionalAuroraUser]);
+        const crossProfessionalId = Number(crossProfile.insertId);
+        await setup.execute(`INSERT INTO profissional_especialidades
+            (clinica_id, profissional_id, especialidade_id) VALUES (?, ?, ?)`,
+        [horizonteId, crossProfessionalId, horizonteSpecialty]);
+        await setup.execute(`INSERT INTO disponibilidades_profissional
+            (clinica_id, profissional_id, dia_semana, tipo, inicio_local, fim_local, status)
+            VALUES (?, ?, 1, 'atendimento', '08:00', '18:00', 'ativo')`,
+        [horizonteId, crossProfessionalId]);
+        const crossContextReservation = response();
+        await controller.agendarConsulta({
+            ...actorContext(horizonteId, professionalAuroraUser, 'profissional'),
+            body: { paciente_id: horizontePatientId, profissional_id: crossProfessionalId,
+                especialidade_id: horizonteSpecialty, inicio_local: '2032-05-10T09:30', duracao_minutos: 30 }
+        }, crossContextReservation);
+        assert.equal(crossContextReservation.statusCode, 409, 'a mesma identidade verificada não pode reservar simultaneamente em outra clínica');
+        const simultaneousPractice = response(); const simultaneousInstitution = response();
+        await Promise.all([
+            controller.agendarConsulta({ ...practiceRequest, body: { ...practiceRequest.body, inicio_local: '2032-05-10T10:30' } }, simultaneousPractice),
+            controller.agendarConsulta({ ...actorContext(horizonteId, professionalAuroraUser, 'profissional'),
+                body: { paciente_id: horizontePatientId, profissional_id: crossProfessionalId,
+                    especialidade_id: horizonteSpecialty, inicio_local: '2032-05-10T10:30', duracao_minutos: 30 }
+            }, simultaneousInstitution)
+        ]);
+        assert.deepEqual([simultaneousPractice.statusCode, simultaneousInstitution.statusCode].sort(), [201, 409],
+            'duas requisições concorrentes em contextos diferentes devem serializar na identidade verificada');
+        const localChange = response();
+        await controller.agendarConsulta({ ...practiceRequest, body: { ...practiceRequest.body, inicio_local: '2032-05-10T12:00' } }, localChange);
+        assert.equal(localChange.statusCode, 201);
+        const rescheduledLocation = response();
+        await controller.reschedule({ ...practiceRequest, params: { id: String(localChange.body.id) }, body: {
+            paciente_id: auroraPatientId, profissional_id: auroraProfessionalId, especialidade_id: auroraSpecialty,
+            inicio_local: '2032-05-10T12:30', duracao_minutos: 30, versao: 1, consultorio_local_id: locationOne
+        } }, rescheduledLocation);
+        assert.equal(rescheduledLocation.statusCode, 200, 'reagendamento pode trocar o local mantendo a versão');
+        const [rescheduledRows] = await setup.execute(`SELECT c.consultorio_local_id, h.local_anterior_id, h.local_novo_id
+            FROM consultas c JOIN consultas_historico h ON h.clinica_id = c.clinica_id AND h.consulta_id = c.id
+            WHERE c.clinica_id = ? AND c.id = ? ORDER BY h.versao DESC LIMIT 1`,
+        [auroraId, localChange.body.id]);
+        assert.deepEqual([Number(rescheduledRows[0].consultorio_local_id), Number(rescheduledRows[0].local_anterior_id), Number(rescheduledRows[0].local_novo_id)],
+            [locationOne, locationTwo, locationOne]);
+        const practiceController = require('../controllers/consultorioController');
+        const disableLocation = response();
+        await practiceController.updateLocationStatus({ ...practiceRequest,
+            params: { id: String(locationTwo) }, body: { status: 'inativo' }
+        }, disableLocation);
+        assert.equal(disableLocation.statusCode, 409, 'local com consulta futura não pode ser desativado');
+        const [[stillActive]] = await setup.execute(`SELECT status FROM consultorio_locais WHERE clinica_id = ? AND id = ?`, [auroraId, locationTwo]);
+        assert.equal(stillActive.status, 'ativo');
+        await assert.rejects(setup.execute(`INSERT INTO consultas
+            (clinica_id, paciente_id, profissional_id, especialidade_id, consultorio_local_id,
+             inicio_em, fim_em, status, versao, criado_por_usuario_id)
+            VALUES (?, ?, ?, ?, ?, '2032-05-10 12:00:00', '2032-05-10 12:30:00', 'agendada', 1, ?)`,
+        [horizonteId, horizontePatientId, horizonteProfessionalId, horizonteSpecialty, locationOne, secretaryHorizonte]),
+        (error) => error.code === 'ER_NO_REFERENCED_ROW_2');
 
         const confirmationController = require('../controllers/confirmacaoConsultaController');
         const prepared = response();

@@ -35,7 +35,10 @@ test('migrations criam todas as tabelas previstas para DB-01', async () => {
         'consultorios_profissionais',
         'consultorio_locais',
         'consultorio_delegacoes',
-        'pacientes_identificacao_administrativa'
+        'pacientes_identificacao_administrativa',
+        'agenda_profissional_mutex',
+        'bloqueios_pessoais_profissional',
+        'auditoria_agenda_pessoal'
     ]) {
         assert.match(sql, new RegExp(`CREATE TABLE IF NOT EXISTS ${table}\\b`));
     }
@@ -45,6 +48,18 @@ test('migrations não escolhem nem criam banco implicitamente', async () => {
     const sql = await schemaSql();
     assert.doesNotMatch(sql, /\bCREATE\s+DATABASE\b/i);
     assert.doesNotMatch(sql, /\bUSE\s+[a-z0-9_]+/i);
+});
+
+test('migration 019 localiza consultas e grades com FK composta e preserva legado NULL', async () => {
+    const sql = await fs.readFile(path.join(migrationsDir, '019_multilocation_agenda.sql'), 'utf8');
+    assert.match(sql, /ADD COLUMN consultorio_local_id BIGINT UNSIGNED NULL/);
+    assert.match(sql, /FOREIGN KEY \(clinica_id, consultorio_local_id\)[\s\S]*REFERENCES consultorio_locais \(clinica_id, id\)/);
+    assert.match(sql, /ADD COLUMN local_anterior_id BIGINT UNSIGNED NULL/);
+    assert.match(sql, /ADD COLUMN local_novo_id BIGINT UNSIGNED NULL/);
+    assert.match(sql, /bloqueios_pessoais_profissional/);
+    assert.match(sql, /agenda_profissional_mutex/);
+    assert.doesNotMatch(sql, /UPDATE\s+(?:consultas|disponibilidades_profissional)\b/i);
+    assert.doesNotMatch(sql, /ON DELETE CASCADE/i);
 });
 
 test('entidades clínicas possuem chave de tenant e referências compostas', async () => {

@@ -1,5 +1,6 @@
 const pool = require('../config/database');
 const { mysqlUtc, utcToLocal, zonedLocalToUtc } = require('../support/clinic-time');
+const { acquireProfessionalAgendaMutex } = require('../support/agenda-mutex');
 
 const TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const BLOCK_TYPES = new Set(['ferias', 'feriado', 'indisponibilidade']);
@@ -87,7 +88,7 @@ async function clinicTimeZone(executor, clinicId) {
 
 async function accessibleProfessional(executor, req, professionalId, lock = false) {
     const [rows] = await executor.execute(`
-        SELECT p.id, p.nome_exibicao
+        SELECT p.id, p.usuario_id, p.nome_exibicao, ip.status_verificacao AS identidade_status
         FROM profissionais p
         JOIN clinica_usuarios cu
           ON cu.clinica_id = p.clinica_id
@@ -95,6 +96,7 @@ async function accessibleProfessional(executor, req, professionalId, lock = fals
          AND cu.papel = 'profissional'
          AND cu.status = 'ativo'
         JOIN usuarios u ON u.id = p.usuario_id AND u.status = 'ativo'
+        LEFT JOIN identidades_profissionais ip ON ip.usuario_id = p.usuario_id
         WHERE p.clinica_id = ? AND p.id = ? AND p.status = 'ativo'
           AND (? <> 'profissional' OR p.usuario_id = ?)
           AND (? = 0 OR EXISTS (
@@ -149,7 +151,7 @@ async function authorizedAvailabilityOperator(connection, req) {
 exports.context = async (req, res) => {
     const { clinicId, role } = req.tenant;
     try {
-        const [[clinic], [professionals]] = await Promise.all([
+        const [[clinic], [professionals], [locations]] = await Promise.all([
             pool.execute('SELECT timezone FROM clinicas WHERE id = ? AND status = \'ativa\' LIMIT 1', [clinicId]),
             pool.execute(`
                 SELECT p.id, p.nome_exibicao
@@ -163,13 +165,20 @@ exports.context = async (req, res) => {
                 WHERE p.clinica_id = ? AND p.status = 'ativo'
                   AND (? <> 'profissional' OR p.usuario_id = ?)
                 ORDER BY p.nome_exibicao, p.id
-            `, [clinicId, role, req.userId])
+            `, [clinicId, role, req.userId]),
+            req.tenant.isPractice ? pool.execute(`
+                SELECT id, nome, cidade, uf FROM consultorio_locais
+                WHERE clinica_id = ? AND status = 'ativo' ORDER BY nome, id
+            `, [clinicId]) : Promise.resolve([[]])
         ]);
         if (!clinic[0]) return res.status(409).json({ error: 'Clínica ativa não disponível.' });
         return res.status(200).json({
             timezone: clinic[0].timezone,
             profissionais: professionals.map((item) => ({
                 id: Number(item.id), nome_exibicao: item.nome_exibicao
+            })),
+            locais: locations.map((item) => ({
+                id: Number(item.id), nome: item.nome, cidade: item.cidade, uf: item.uf
             }))
         });
     } catch (error) {
@@ -180,12 +189,27 @@ exports.context = async (req, res) => {
 
 exports.getProfessionalAvailability = async (req, res) => {
     const professionalId = positiveId(req.params.professionalId);
+    const locationId = req.query?.consultorio_local_id ? positiveId(req.query.consultorio_local_id) : null;
     if (!professionalId) return res.status(400).json({ error: 'Profissional inválido.' });
+    if ((req.tenant.isPractice && !locationId)
+        || (req.query?.consultorio_local_id && !locationId)
+        || (!req.tenant.isPractice && locationId)) {
+        return res.status(400).json({ error: 'Selecione um local de atendimento válido.' });
+    }
     const { clinicId } = req.tenant;
     try {
         const professional = await accessibleProfessional(pool, req, professionalId);
         if (!professional) {
             return res.status(404).json({ error: 'Profissional não encontrado na clínica ativa.' });
+        }
+        let location = null;
+        if (req.tenant.isPractice) {
+            const [locationRows] = await pool.execute(`
+                SELECT id, nome FROM consultorio_locais
+                WHERE clinica_id = ? AND id = ? AND status = 'ativo' LIMIT 1
+            `, [clinicId, locationId]);
+            location = locationRows[0] ?? null;
+            if (!location) return res.status(404).json({ error: 'Local ativo não encontrado no consultório.' });
         }
         const [[intervals], [blocks], timeZone] = await Promise.all([
             pool.execute(`
@@ -194,8 +218,9 @@ exports.getProfessionalAvailability = async (req, res) => {
                        TIME_FORMAT(fim_local, '%H:%i') AS fim
                 FROM disponibilidades_profissional
                 WHERE clinica_id = ? AND profissional_id = ? AND status = 'ativo'
+                  AND consultorio_local_id <=> ?
                 ORDER BY dia_semana, inicio_local, fim_local
-            `, [clinicId, professionalId]),
+            `, [clinicId, professionalId, locationId]),
             pool.execute(`
                 SELECT id, tipo, inicio_em, fim_em, motivo, status
                 FROM bloqueios_profissional
@@ -207,6 +232,7 @@ exports.getProfessionalAvailability = async (req, res) => {
         if (!timeZone) return res.status(409).json({ error: 'Fuso horário da clínica não disponível.' });
         return res.status(200).json({
             timezone: timeZone,
+            local: location ? { id: Number(location.id), nome: location.nome } : null,
             intervalos: intervals.map((item) => ({ ...item, id: Number(item.id) })),
             bloqueios: blocks.map((item) => ({
                 ...item,
@@ -223,10 +249,8 @@ exports.getProfessionalAvailability = async (req, res) => {
 
 exports.replaceWeeklyAvailability = async (req, res) => {
     const professionalId = positiveId(req.params.professionalId);
-    const intervals = weeklyPayload(req.body);
-    if (!professionalId || !intervals) {
-        return res.status(400).json({ error: 'Grade semanal inválida ou com horários sobrepostos.' });
-    }
+    const locationId = req.body?.consultorio_local_id ? positiveId(req.body.consultorio_local_id) : null;
+    if (!professionalId) return res.status(400).json({ error: 'Profissional inválido.' });
     let connection;
     try {
         connection = await pool.getConnection();
@@ -242,13 +266,38 @@ exports.replaceWeeklyAvailability = async (req, res) => {
                 error: 'A permissão para alterar a disponibilidade não está mais ativa.'
             });
         }
+        const intervals = weeklyPayload(req.body);
+        if (!intervals) {
+            await connection.rollback();
+            return res.status(400).json({ error: 'Grade semanal inválida ou com horários sobrepostos.' });
+        }
+        if ((req.tenant.isPractice && !locationId)
+            || (req.body?.consultorio_local_id && !locationId)
+            || (!req.tenant.isPractice && locationId)) {
+            await connection.rollback();
+            return res.status(400).json({ error: 'Selecione um local de atendimento válido.' });
+        }
+        await acquireProfessionalAgendaMutex(connection, req.tenant.clinicId, professionalId, professional);
+        let location = null;
+        if (req.tenant.isPractice) {
+            const [locations] = await connection.execute(`
+                SELECT id, nome FROM consultorio_locais
+                WHERE clinica_id = ? AND id = ? AND status = 'ativo' LIMIT 1 FOR UPDATE
+            `, [req.tenant.clinicId, locationId]);
+            location = locations[0] ?? null;
+            if (!location) {
+                await connection.rollback();
+                return res.status(404).json({ error: 'Local ativo não encontrado no consultório.' });
+            }
+        }
         const timeZone = await clinicTimeZone(connection, req.tenant.clinicId);
         const [appointments] = await connection.execute(`
             SELECT id, inicio_em, fim_em FROM consultas
             WHERE clinica_id = ? AND profissional_id = ?
+              AND consultorio_local_id <=> ?
               AND status IN ('agendada', 'confirmada') AND fim_em > UTC_TIMESTAMP(6)
             FOR UPDATE
-        `, [req.tenant.clinicId, professionalId]);
+        `, [req.tenant.clinicId, professionalId, locationId]);
         if (!timeZone || appointments.some((item) => !appointmentFitsWeekly(intervals, item, timeZone))) {
             await connection.rollback();
             return res.status(409).json({
@@ -257,22 +306,22 @@ exports.replaceWeeklyAvailability = async (req, res) => {
         }
         await connection.execute(`
             UPDATE disponibilidades_profissional SET status = 'inativo'
-            WHERE clinica_id = ? AND profissional_id = ? AND status = 'ativo'
-        `, [req.tenant.clinicId, professionalId]);
+            WHERE clinica_id = ? AND profissional_id = ? AND consultorio_local_id <=> ? AND status = 'ativo'
+        `, [req.tenant.clinicId, professionalId, locationId]);
         for (const interval of intervals) {
             await connection.execute(`
                 INSERT INTO disponibilidades_profissional (
-                    clinica_id, profissional_id, dia_semana, tipo,
+                    clinica_id, profissional_id, consultorio_local_id, dia_semana, tipo,
                     inicio_local, fim_local, status
-                ) VALUES (?, ?, ?, ?, ?, ?, 'ativo')
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'ativo')
                 ON DUPLICATE KEY UPDATE status = 'ativo', atualizado_em = CURRENT_TIMESTAMP(6)
             `, [
-                req.tenant.clinicId, professionalId, interval.day, interval.type,
+                req.tenant.clinicId, professionalId, locationId, interval.day, interval.type,
                 interval.start, interval.end
             ]);
         }
         await audit(connection, req, 'disponibilidade_semanal_atualizada', 'profissional', professionalId, {
-            total_intervalos: intervals.length
+            total_intervalos: intervals.length, consultorio_local_id: locationId
         });
         await connection.commit();
         return res.status(200).json({ message: 'Disponibilidade semanal atualizada com sucesso.' });
@@ -309,23 +358,43 @@ exports.createBlock = async (req, res) => {
             await connection.rollback();
             return res.status(400).json({ error: 'Período, tipo ou horário local inválido para o fuso da clínica.' });
         }
-        const [overlaps] = await connection.execute(`
+        await acquireProfessionalAgendaMutex(connection, req.tenant.clinicId, professionalId, professional);
+        const globalUserId = professional.identidade_status === 'verificada'
+            ? Number(professional.usuario_id) : null;
+        const overlapSql = globalUserId ? `
+            SELECT b.id FROM bloqueios_profissional b
+            JOIN profissionais p ON p.clinica_id = b.clinica_id AND p.id = b.profissional_id
+            WHERE p.usuario_id = ? AND b.status = 'ativo'
+              AND b.inicio_em < ? AND b.fim_em > ? LIMIT 1 FOR UPDATE
+        ` : `
             SELECT id FROM bloqueios_profissional
             WHERE clinica_id = ? AND profissional_id = ? AND status = 'ativo'
               AND inicio_em < ? AND fim_em > ?
-            LIMIT 1
-        `, [req.tenant.clinicId, professionalId, mysqlUtc(block.end), mysqlUtc(block.start)]);
+            LIMIT 1 FOR UPDATE
+        `;
+        const overlapParams = globalUserId
+            ? [globalUserId, mysqlUtc(block.end), mysqlUtc(block.start)]
+            : [req.tenant.clinicId, professionalId, mysqlUtc(block.end), mysqlUtc(block.start)];
+        const [overlaps] = await connection.execute(overlapSql, overlapParams);
         if (overlaps.length) {
             await connection.rollback();
             return res.status(409).json({ error: 'Já existe um bloqueio sobreposto para este profissional.' });
         }
-        const [appointments] = await connection.execute(`
+        const appointmentSql = globalUserId ? `
+            SELECT c.id FROM consultas c
+            JOIN profissionais p ON p.clinica_id = c.clinica_id AND p.id = c.profissional_id
+            WHERE p.usuario_id = ? AND c.status IN ('agendada', 'confirmada')
+              AND c.inicio_em < ? AND c.fim_em > ? LIMIT 1 FOR UPDATE
+        ` : `
             SELECT id FROM consultas
             WHERE clinica_id = ? AND profissional_id = ?
               AND status IN ('agendada', 'confirmada')
-              AND inicio_em < ? AND fim_em > ?
-            LIMIT 1 FOR UPDATE
-        `, [req.tenant.clinicId, professionalId, mysqlUtc(block.end), mysqlUtc(block.start)]);
+              AND inicio_em < ? AND fim_em > ? LIMIT 1 FOR UPDATE
+        `;
+        const appointmentParams = globalUserId
+            ? [globalUserId, mysqlUtc(block.end), mysqlUtc(block.start)]
+            : [req.tenant.clinicId, professionalId, mysqlUtc(block.end), mysqlUtc(block.start)];
+        const [appointments] = await connection.execute(appointmentSql, appointmentParams);
         if (appointments.length) {
             await connection.rollback();
             return res.status(409).json({
