@@ -88,6 +88,8 @@ router.post(
 router.use(tenantContext);
 router.use('/prontuarios', prontuarioController.recordRoleDenial);
 
+router.get('/prontuarios/capacidade', authorize('profissional'), prontuarioController.capability);
+router.get('/prontuarios/consultas/:consultaId', authorize('profissional'), prontuarioController.byAppointment);
 router.get('/prontuarios/pacientes/:pacienteId', authorize('profissional'), prontuarioController.timeline);
 router.post('/prontuarios/consultas/:consultaId', authorize('profissional'), prontuarioController.create);
 router.get('/prontuarios/:id', authorize('profissional'), prontuarioController.detail);
@@ -99,6 +101,7 @@ router.post('/prontuarios/:id/descartar-rascunho', authorize('profissional'), pr
 
 router.get('/consultorio/contexto', authorize('profissional'), consultorioController.context);
 router.post('/consultorio/locais', authorize('profissional'), consultorioController.createLocation);
+router.put('/consultorio/locais/:id', authorize('profissional'), consultorioController.updateLocation);
 router.patch(
     '/consultorio/locais/:id/status',
     authorize('profissional'),
@@ -174,6 +177,11 @@ router.put(
     '/especialidades/:id',
     workspaceManager('administrador', 'secretaria'),
     especialidadeController.updateSpecialty
+);
+router.delete(
+    '/especialidades/:id',
+    workspaceManager('administrador', 'secretaria'),
+    especialidadeController.deleteSpecialty
 );
 router.patch(
     '/especialidades/:id/status',

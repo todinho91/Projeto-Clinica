@@ -66,7 +66,7 @@ async function requestAppointmentConfirmation(appointment, statusElement, afterS
         : usesWhatsApp
         ? 'Preparar uma solicitação de confirmação pelo WhatsApp?'
         : 'Disponibilizar a solicitação no painel Vitalis do paciente?';
-    if (!window.confirm(prompt) || pendingConfirmationRequests.has(appointment.id)) return;
+    if (!await window.VitalisConfirm.ask(prompt) || pendingConfirmationRequests.has(appointment.id)) return;
     pendingConfirmationRequests.add(appointment.id);
     const popup = usesWhatsApp
         ? window.open('about:blank', 'vitalis_whatsapp_confirmation') : null;
@@ -101,7 +101,7 @@ async function registerManualConfirmation(appointment, answer, statusElement, af
         : answer === 'confirmada'
         ? 'Registrar que o paciente confirmou presença diretamente com a clínica?'
         : 'Registrar que o paciente informou que não poderá comparecer?';
-    if (!window.confirm(message)) return;
+    if (!await window.VitalisConfirm.ask(message)) return;
     try {
         const result = await apiRequest(`/consultas/${appointment.id}/confirmacoes/manual`, {
             method: 'POST', body: JSON.stringify({
@@ -475,7 +475,7 @@ async function setupProfessionalReviewPage() {
                     button.className = `btn btn-sm ${css}`; button.textContent = label;
                     button.addEventListener('click', async () => {
                         const verb = nextStatus === 'verificada' ? 'verificar' : 'suspender';
-                        if (!window.confirm(`Deseja ${verb} o registro de ${identity.nome}?`)) return;
+                        if (!await window.VitalisConfirm.ask(`Deseja ${verb} o registro de ${identity.nome}?`)) return;
                         button.disabled = true;
                         try {
                             const data = await apiRequest(
@@ -506,6 +506,27 @@ async function setupProfessionalReviewPage() {
     await load();
 }
 
+
+function gerarIdentificadorConsultorio(nome) {
+    const base = String(nome)
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 75)
+        .replace(/-+$/g, '') || 'consultorio';
+
+    const bytes = new Uint8Array(8);
+    crypto.getRandomValues(bytes);
+
+    const sufixo = Array.from(bytes,
+        n => n.toString(16).padStart(2, '0')
+    ).join('');
+
+    return `${base}-${sufixo}`;
+}
+
 async function setupProfessionalStartPage() {
     if (!session.identityToken) {
         window.location.replace('login.html');
@@ -515,6 +536,34 @@ async function setupProfessionalStartPage() {
     const practiceForm = document.getElementById('practice-provision-form');
     const identityStatus = document.getElementById('professional-identity-status');
     const practiceStatus = document.getElementById('practice-provision-status');
+
+    function atualizarPrimeiroAcesso(estado) {
+        const help = document.getElementById('practice-start-help');
+        const message = document.getElementById('practice-start-message');
+        const verification = document.getElementById('onboarding-verification');
+        const refresh = document.getElementById('practice-refresh-status');
+
+        const labels = {
+            pendente: 'Aguardando análise',
+            verificada: 'Registro verificado',
+            suspensa: 'Registro suspenso',
+            ausente: 'Cadastro do registro necessário',
+            erro: 'Situação indisponível'
+        };
+
+        const messages = {
+            pendente: 'Seu registro está aguardando análise. Após a aprovação, você poderá configurar seu consultório.',
+            suspensa: 'Seu registro está suspenso. Entre em contato com o suporte do Vitalis.',
+            ausente: 'Informe seu registro profissional para solicitar a verificação.',
+            erro: 'Não foi possível consultar sua situação. Tente novamente.'
+        };
+
+        verification.textContent = labels[estado] || 'Situação indisponível';
+        help.hidden = estado === 'verificada';
+        message.textContent = messages[estado] || '';
+        refresh.hidden = !['pendente', 'suspensa', 'erro'].includes(estado);
+    }
+
     async function refreshIdentity() {
         try {
             const identity = await apiRequest('/profissionais/identidade', {}, 'identity');
@@ -523,14 +572,17 @@ async function setupProfessionalStartPage() {
             showMessage(identityStatus, `Identidade profissional: ${labels[identity.status_verificacao]}.`,
                 identity.status_verificacao === 'verificada' ? 'success' : 'info');
             practiceForm.hidden = identity.status_verificacao !== 'verificada';
+            atualizarPrimeiroAcesso(identity.status_verificacao);
         } catch (error) {
             if (error.code === 'PROFESSIONAL_IDENTITY_NOT_FOUND') {
+                atualizarPrimeiroAcesso('ausente');
                 identityForm.hidden = false;
                 practiceForm.hidden = true;
                 showMessage(identityStatus, 'Cadastre seu registro para solicitar a verificação profissional.', 'info');
                 return;
             }
             identityForm.hidden = true; practiceForm.hidden = true;
+            atualizarPrimeiroAcesso('erro');
             showMessage(identityStatus, error.message);
         }
     }
@@ -551,12 +603,14 @@ async function setupProfessionalStartPage() {
     });
     practiceForm.addEventListener('submit', async (event) => {
         event.preventDefault();
-        if (!window.confirm('Criar seu consultório profissional com estes dados?')) return;
+        if (!await window.VitalisConfirm.ask('Criar seu consultório profissional com estes dados?')) return;
         try {
             const data = await apiRequest('/consultorios', {
                 method: 'POST', body: JSON.stringify({
                     nome: document.getElementById('practice-name').value,
-                    slug: document.getElementById('practice-slug').value,
+                    slug: gerarIdentificadorConsultorio(
+                        document.getElementById('practice-name').value
+                    ),
                     timezone: document.getElementById('practice-timezone').value,
                     nome_exibicao: document.getElementById('practice-display-name').value
                 })
@@ -577,9 +631,80 @@ async function setupPracticePage() {
     const list = document.getElementById('practice-locations');
     const status = document.getElementById('practice-status');
     const form = document.getElementById('practice-location-form');
+    const locationCep = document.getElementById('location-postal-code');
+    const cepStatus = document.getElementById('location-cep-status');
+    const cepGate = VitalisCore.createLatestRequestGate();
+    let cepTimer = null;
+    let editingLocationId = null;
+    function resetLocationForm() {
+        editingLocationId = null;
+        form.reset();
+        document.getElementById('practice-location-form-title').textContent = 'Novo local';
+        document.getElementById('practice-location-submit').textContent = 'Adicionar local';
+        document.getElementById('cancel-location-edit').hidden = true;
+        cepGate.invalidate(); clearTimeout(cepTimer); cepStatus.textContent = '';
+    }
+    function startLocationEdit(location) {
+        editingLocationId = location.id;
+        document.getElementById('practice-location-form-title').textContent = 'Editar local';
+        document.getElementById('practice-location-submit').textContent = 'Salvar alterações';
+        document.getElementById('cancel-location-edit').hidden = false;
+        document.getElementById('location-name').value = location.nome;
+        document.getElementById('location-address').value = location.endereco_linha;
+        document.getElementById('location-city').value = location.cidade;
+        document.getElementById('location-state').value = location.uf;
+        locationCep.value = VitalisCore.formatCep(location.cep || '');
+        form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        document.getElementById('location-name').focus();
+    }
+    async function lookupLocationCep() {
+        const digits = locationCep.value.replace(/\D/g, '');
+        if (digits.length !== 8) return;
+        const ticket = cepGate.begin(digits);
+        const read = () => ({
+            endereco_linha: document.getElementById('location-address').value,
+            cidade: document.getElementById('location-city').value,
+            uf: document.getElementById('location-state').value
+        });
+        const snapshot = read();
+        cepStatus.textContent = 'Consultando CEP…';
+        try {
+            const address = await apiRequest(`/pacientes/cep/${digits}`);
+            if (!cepGate.isCurrent(ticket, locationCep.value.replace(/\D/g, ''))) return;
+            const merged = VitalisCore.mergePracticeCepAddress(snapshot, read(), address);
+            document.getElementById('location-address').value = merged.endereco_linha;
+            document.getElementById('location-city').value = merged.cidade;
+            document.getElementById('location-state').value = merged.uf;
+            cepStatus.textContent = 'Endereço preenchido pelo CEP. Confira os dados antes de salvar.';
+        } catch (error) {
+            if (cepGate.isCurrent(ticket, locationCep.value.replace(/\D/g, ''))) {
+                cepStatus.textContent = `${error.message} Você pode preencher o endereço manualmente.`;
+            }
+        }
+    }
+    const metricsStatus = document.getElementById('practice-metrics-status');
+    async function loadMetrics(context) {
+        try {
+            const [patients, appointments] = await Promise.all([
+                apiRequest('/pacientes/gestao?status=ativo&pagina=1&limite=1'),
+                apiRequest('/consultas/minha-agenda')
+            ]);
+            const summary = VitalisCore.practiceDashboardSummary(
+                patients, appointments, context.consultorio.timezone, new Date()
+            );
+            document.getElementById('practice-patients-count').textContent = String(summary.activePatients);
+            document.getElementById('practice-today-count').textContent = String(summary.todayAppointments);
+            document.getElementById('practice-upcoming-count').textContent = String(summary.upcomingAppointments);
+            document.getElementById('practice-completed-count').textContent = String(summary.completedAppointments);
+            metricsStatus.textContent = '';
+        } catch {
+            metricsStatus.textContent = 'Indicadores temporariamente indisponíveis.';
+        }
+    }
     async function load() {
         try {
             const data = await apiRequest('/consultorio/contexto');
+            await loadMetrics(data);
             document.querySelectorAll('[data-practice-timezone]').forEach((item) => {
                 item.textContent = data.consultorio.timezone;
             });
@@ -611,15 +736,22 @@ async function setupPracticePage() {
                         await load();
                     } catch (error) { showMessage(status, error.message); }
                 });
-                card.append(details, button); list.append(card);
+                const edit = document.createElement('button'); edit.type = 'button';
+                edit.className = 'btn btn-sm btn-outline-primary'; edit.textContent = 'Editar';
+                edit.setAttribute('aria-label', `Editar local ${location.nome}`);
+                edit.addEventListener('click', () => startLocationEdit(location));
+                const actions = document.createElement('div'); actions.className = 'vitalis-practice-location-actions';
+                actions.append(edit, button);
+                card.append(details, actions); list.append(card);
             });
         } catch (error) { showMessage(status, error.message); }
     }
     form.addEventListener('submit', async (event) => {
         event.preventDefault();
         try {
-            const data = await apiRequest('/consultorio/locais', {
-                method: 'POST', body: JSON.stringify({
+            const data = await apiRequest(editingLocationId
+                ? `/consultorio/locais/${editingLocationId}` : '/consultorio/locais', {
+                method: editingLocationId ? 'PUT' : 'POST', body: JSON.stringify({
                     nome: document.getElementById('location-name').value,
                     endereco_linha: document.getElementById('location-address').value,
                     cidade: document.getElementById('location-city').value,
@@ -627,8 +759,14 @@ async function setupPracticePage() {
                     cep: document.getElementById('location-postal-code').value
                 })
             });
-            form.reset(); showMessage(status, data.message, 'success'); await load();
+            resetLocationForm(); showMessage(status, data.message, 'success'); await load();
         } catch (error) { showMessage(status, error.message); }
+    });
+    document.getElementById('cancel-location-edit').addEventListener('click', resetLocationForm);
+    locationCep.addEventListener('input', () => {
+        locationCep.value = VitalisCore.formatCep(locationCep.value);
+        cepGate.invalidate(); clearTimeout(cepTimer); cepStatus.textContent = '';
+        if (locationCep.value.replace(/\D/g, '').length === 8) cepTimer = setTimeout(lookupLocationCep, 250);
     });
     await load();
 }
@@ -663,7 +801,7 @@ async function setupAppointmentConfirmationPage() {
         return;
     }
     async function respond(answer) {
-        if (!window.confirm(answer === 'confirmada'
+        if (!await window.VitalisConfirm.ask(answer === 'confirmada'
             ? 'Confirmar que pretende comparecer?' : 'Informar que não poderá comparecer?')) return;
         setBusy(true);
         try {
@@ -699,7 +837,7 @@ async function setupClinicSettingsPage() {
     form.addEventListener('submit', async (event) => {
         event.preventDefault();
         const workspace = clinic.tipo_contexto === 'consultorio' ? 'consultório' : 'clínica';
-        if (!window.confirm(`Salvar nome e fuso horário do ${workspace} ativo?`)) return;
+        if (!await window.VitalisConfirm.ask(`Salvar nome e fuso horário do ${workspace} ativo?`)) return;
         try {
             const data = await apiRequest('/clinica/configuracoes', {
                 method: 'PATCH',
@@ -807,7 +945,7 @@ async function setupClinicProvisioningPage() {
                 resend.className = 'btn btn-sm btn-outline-primary mt-2';
                 resend.textContent = 'Gerar novo convite';
                 resend.addEventListener('click', async () => {
-                    if (!window.confirm(`Invalidar o convite anterior e gerar outro para ${clinic.administrador_email}?`)) return;
+                    if (!await window.VitalisConfirm.ask(`Invalidar o convite anterior e gerar outro para ${clinic.administrador_email}?`)) return;
                     try {
                         const data = await apiRequest(
                             `/plataforma/clinicas/${clinic.id}/convites/${clinic.convite_id}/reenviar`,
@@ -853,7 +991,7 @@ async function setupClinicProvisioningPage() {
         event.preventDefault();
         const clinicName = document.getElementById('provisionamento-nome').value.trim();
         const adminEmail = document.getElementById('provisionamento-admin-email').value.trim();
-        if (!window.confirm(`Criar ${clinicName} e convidar ${adminEmail} como primeiro administrador?`)) return;
+        if (!await window.VitalisConfirm.ask(`Criar ${clinicName} e convidar ${adminEmail} como primeiro administrador?`)) return;
         try {
             const data = await apiRequest('/plataforma/clinicas', {
                 method: 'POST',
@@ -1025,7 +1163,7 @@ async function setupAvailabilityPage() {
                 cancel.className = 'btn btn-sm btn-outline-danger mt-2';
                 cancel.textContent = 'Cancelar bloqueio';
                 cancel.addEventListener('click', async () => {
-                    if (!window.confirm('Cancelar este bloqueio e preservar seu histórico?')) return;
+                    if (!await window.VitalisConfirm.ask('Cancelar este bloqueio e preservar seu histórico?')) return;
                     try {
                         await runMutation(renderedProfessionalId, async (professionalId) => {
                             const data = await apiRequest(`/disponibilidade/profissionais/${professionalId}/bloqueios/${block.id}/cancelar`, { method: 'PATCH' });
@@ -1229,7 +1367,7 @@ async function setupEquipePage() {
                         option.value = role; option.textContent = roleLabels[role]; option.selected = role === member.papel;
                         select.append(option);
                     });
-                    select.addEventListener('change', () => {
+                    select.addEventListener('change', async () => {
                         const nextRole = select.value;
                         if (VitalisCore.isLastActiveAdministrator(member, members)) {
                             showMessage(
@@ -1240,7 +1378,7 @@ async function setupEquipePage() {
                             load();
                             return;
                         }
-                        if (!window.confirm(`Alterar o papel de ${member.nome} para ${roleLabels[nextRole]}?`)) {
+                        if (!await window.VitalisConfirm.ask(`Alterar o papel de ${member.nome} para ${roleLabels[nextRole]}?`)) {
                             select.value = member.papel;
                             return;
                         }
@@ -1313,16 +1451,16 @@ async function setupEquipePage() {
                     || (VitalisCore.isPracticeOwner(clinic) && member.papel === 'secretaria');
                 if (canManageMember && member.status === 'convite_pendente') {
                     if (member.convite_id && member.convite_status === 'pendente') {
-                        addButton('Reenviar', 'btn-outline-primary', () => {
-                            if (window.confirm(`Reenviar o convite para ${member.email}? O link anterior será invalidado.`)) {
+                        addButton('Reenviar', 'btn-outline-primary', async () => {
+                            if (await window.VitalisConfirm.ask(`Reenviar o convite para ${member.email}? O link anterior será invalidado.`)) {
                                 action(
                                     `/equipe/convites/${member.convite_id}/reenviar`, 'POST', undefined,
                                     `Novo convite criado para ${member.nome}.`
                                 ).catch((error) => showMessage(status, error.message));
                             }
                         });
-                        addButton('Revogar', 'btn-outline-danger', () => {
-                            if (window.confirm(`Revogar o convite de ${member.nome}? O link deixará de funcionar imediatamente.`)) {
+                        addButton('Revogar', 'btn-outline-danger', async () => {
+                            if (await window.VitalisConfirm.ask(`Revogar o convite de ${member.nome}? O link deixará de funcionar imediatamente.`)) {
                                 action(
                                     `/equipe/convites/${member.convite_id}/revogar`, 'POST', undefined,
                                     `Convite de ${member.nome} revogado.`
@@ -1343,8 +1481,8 @@ async function setupEquipePage() {
                     const isLastAdministrator = VitalisCore.isLastActiveAdministrator(member, members);
                     if (!isLastAdministrator) {
                         const actionLabel = practiceSecretary ? 'Desativar acesso' : 'Desativar';
-                        addButton(actionLabel, 'btn-outline-danger', () => {
-                            if (window.confirm(`${actionLabel} de ${member.nome}? As sessões desse vínculo serão encerradas e o histórico será preservado.`)) {
+                        addButton(actionLabel, 'btn-outline-danger', async () => {
+                            if (await window.VitalisConfirm.ask(`${actionLabel} de ${member.nome}? As sessões desse vínculo serão encerradas e o histórico será preservado.`)) {
                                 action(
                                     `/equipe/vinculos/${member.id}/status`, 'PATCH', {status:'inativo'},
                                     `Acesso de ${member.nome} desativado. O histórico foi preservado.`
@@ -1364,9 +1502,9 @@ async function setupEquipePage() {
                     input.setAttribute('aria-label', `Permitir que ${member.nome} altere a disponibilidade`);
                     const label = document.createElement('span');
                     label.textContent = 'Gerenciar disponibilidade';
-                    input.addEventListener('change', () => {
+                    input.addEventListener('change', async () => {
                         const next = input.checked;
-                        if (!window.confirm(next
+                        if (!await window.VitalisConfirm.ask(next
                             ? `Permitir que ${member.nome} altere horários e bloqueios?`
                             : `Remover de ${member.nome} a permissão de alterar horários?`)) {
                             input.checked = !next;
@@ -1385,8 +1523,8 @@ async function setupEquipePage() {
                     delegation.append(input, label);
                     actions.append(delegation);
                 }
-                if (canManageMember && member.status === 'inativo') addButton('Reativar', 'btn-outline-success', () => {
-                    if (window.confirm(`Reativar o acesso de ${member.nome} como ${roleLabels[member.papel]}?`)) {
+                if (canManageMember && member.status === 'inativo') addButton('Reativar', 'btn-outline-success', async () => {
+                    if (await window.VitalisConfirm.ask(`Reativar o acesso de ${member.nome} como ${roleLabels[member.papel]}?`)) {
                         action(
                             `/equipe/vinculos/${member.id}/status`, 'PATCH', {status:'ativo'},
                             `Acesso de ${member.nome} reativado.`
@@ -1478,6 +1616,22 @@ function setupLoginPage() {
             if (returnTo && /^aceitar-convite\.html\?token=[A-Za-z0-9_-]+$/.test(returnTo)) {
                 window.location.assign(returnTo);
                 return;
+            }
+            if (Array.isArray(data.clinicas) && data.clinicas.length === 0) {
+                const capabilities = await apiRequest('/plataforma/capacidades', {}, 'identity');
+                if (!capabilities.provisionar_clinicas) {
+                    try {
+                        await apiRequest('/profissionais/identidade', {}, 'identity');
+                        window.location.assign('vitalis-profissional.html');
+                        return;
+                    } catch (identityError) {
+                        if (identityError.code === 'PROFESSIONAL_IDENTITY_NOT_FOUND') {
+                            window.location.assign('vitalis-profissional.html');
+                            return;
+                        }
+                        throw identityError;
+                    }
+                }
             }
             const entry = VitalisCore.clinicEntryDecision(data.clinicas);
             if (entry.mode === 'direct') {
@@ -2019,6 +2173,17 @@ async function setupAdministracaoDashboard() {
         ? 'Gestão do consultório'
         : clinic.papel === 'administrador' ? 'Administração da clínica' : 'Painel da secretaria';
     const summaryStatus = document.getElementById('resumo-status');
+    const noticeParams = new URLSearchParams(window.location.search);
+    if (noticeParams.get('aviso') === 'acesso-clinico-restrito') {
+        const notice = document.getElementById('access-notice');
+        if (notice) {
+            notice.textContent = 'O prontuário é restrito ao profissional responsável. Você voltou ao painel autorizado da secretaria.';
+            notice.hidden = false;
+        }
+        noticeParams.delete('aviso');
+        const query = noticeParams.toString();
+        window.history.replaceState(null, '', window.location.pathname + (query ? '?' + query : '') + window.location.hash);
+    }
     try {
         const [professionals, appointments] = await Promise.all([
             apiRequest('/profissionais'),
@@ -2216,7 +2381,7 @@ async function setupCalendarPage() {
                     window.location.assign(`agenda.html?reagendar=${item.id}&data=${item.inicio_local.slice(0, 10)}`);
                 } },
                 { text: 'Cancelar consulta', icon: 'bi-x-circle', action: async () => {
-                    if (!window.confirm('Cancelar esta consulta? O histórico será preservado.')) return;
+                    if (!await window.VitalisConfirm.ask('Cancelar esta consulta? O histórico será preservado.')) return;
                     try {
                         await apiRequest(`/consultas/${item.id}/status`, {
                             method: 'PUT', body: JSON.stringify({ status: 'cancelada', versao: item.versao })
@@ -2577,7 +2742,7 @@ async function setupAppointmentsPage() {
 
     async function mutate(path, options, confirmation) {
         if (!mutationLock.tryBegin()) return;
-        if (confirmation && !window.confirm(confirmation)) { mutationLock.end(); return; }
+        if (confirmation && !await window.VitalisConfirm.ask(confirmation)) { mutationLock.end(); return; }
         setBusy(true);
         try {
             const result = await apiRequest(path, options);
@@ -3174,7 +3339,7 @@ async function setupPatientsPage() {
         const confirmation = archive
             ? `Arquivar ${patient.nome}? Novos agendamentos serão bloqueados, mas consultas e históricos serão preservados.`
             : `Reativar ${patient.nome} para permitir novos agendamentos?`;
-        if (!window.confirm(confirmation)) {
+        if (!await window.VitalisConfirm.ask(confirmation)) {
             mutationLock.end();
             return;
         }
@@ -3541,7 +3706,7 @@ async function setupGestaoProfissionaisPage() {
             statusButton.setAttribute('aria-label', `${statusButton.textContent} ${professional.nome}`);
             statusButton.addEventListener('click', async () => {
                 const nextStatus = professional.status === 'ativo' ? 'inativo' : 'ativo';
-                if (!window.confirm(`${statusButton.textContent} o profissional ${professional.nome}?`)) return;
+                if (!await window.VitalisConfirm.ask(`${statusButton.textContent} o profissional ${professional.nome}?`)) return;
                 try {
                     const result = await apiRequest(`/profissionais/${professional.id}/status`, {
                         method: 'PATCH',
@@ -3695,7 +3860,7 @@ async function setupGestaoEspecialidadesPage() {
             statusButton.setAttribute('aria-label', `${statusButton.textContent} ${specialty.nome}`);
             statusButton.addEventListener('click', async () => {
                 const nextStatus = specialty.status === 'ativa' ? 'inativa' : 'ativa';
-                if (!window.confirm(`${statusButton.textContent} a especialidade ${specialty.nome}? Os vínculos existentes serão preservados.`)) return;
+                if (!await window.VitalisConfirm.ask(`${statusButton.textContent} a especialidade ${specialty.nome}? Os vínculos existentes serão preservados.`)) return;
                 try {
                     const result = await apiRequest(`/especialidades/${specialty.id}/status`, {
                         method: 'PATCH',
@@ -3707,7 +3872,37 @@ async function setupGestaoEspecialidadesPage() {
                     showMessage(listStatus, error.message);
                 }
             });
-            actions.append(editButton, statusButton);
+
+            const deleteButton = document.createElement('button');
+            deleteButton.type = 'button';
+            deleteButton.className = 'btn btn-sm btn-outline-danger';
+            deleteButton.innerHTML = '<i class="bi bi-trash"></i> Excluir';
+            deleteButton.setAttribute('aria-label', `Excluir ${specialty.nome}`);
+
+            deleteButton.addEventListener('click', async () => {
+                deleteButton.disabled = true;
+                try {
+                    if (!await window.VitalisConfirm.ask(
+                        `Excluir definitivamente ${specialty.nome}?`
+                    )) return;
+
+                    const result = await apiRequest(
+                        `/especialidades/${specialty.id}`,
+                        { method: 'DELETE' }
+                    );
+
+                    if (editingId === specialty.id) resetForm();
+                    await loadData();
+                    showMessage(listStatus, result.message, 'success');
+                } catch (error) {
+                    showMessage(listStatus, error.message);
+                } finally {
+                    deleteButton.disabled = false;
+                }
+            });
+
+            actions.append(editButton, statusButton, deleteButton);
+
             row.append(actions);
             table.append(row);
         });

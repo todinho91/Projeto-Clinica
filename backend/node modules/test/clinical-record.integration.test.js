@@ -12,6 +12,11 @@ const migrationsDir = path.join(__dirname, '..', '..', 'database', 'migrations')
 const migrationName = '016_versioned_clinical_records.sql';
 
 test('MySQL 8: upgrade 015, API clínica, versões, concorrência, isolamento e revogação', { skip: !enabled }, async () => {
+    const browserEnabled=process.env.CLINICAL_RECORD_BROWSER_TEST==='1';
+    if(browserEnabled){
+        assert.equal(process.env.GITHUB_ACTIONS,'true','browser fixture exclusiva do CI');
+        assert.equal(process.env.CI,'true');
+    }
     const config = loadDatabaseConfig(process.env, 'TEST_DB_');
     // No DROP or reset: exact dedicated CI name AND an empty schema before any write.
     assert.equal(config.database, 'vitalis_prontuarios_ci_test');
@@ -48,6 +53,7 @@ test('MySQL 8: upgrade 015, API clínica, versões, concorrência, isolamento e 
         }
         const va = await member(a, doctor, 'profissional'), vb = await member(b, doctor, 'profissional'), vo = await member(own, doctor, 'profissional');
         const vOther = await member(a, other, 'profissional'), vAdmin = await member(a, admin, 'administrador'), vSecretary = await member(a, secretary, 'secretaria'), vPatient = await member(a, patientUser, 'paciente');
+        await member(own, secretary, 'secretaria');
         await setup.execute("INSERT INTO operadores_plataforma (usuario_id, status) VALUES (?, 'ativo')", [operator]);
         await setup.execute("INSERT INTO identidades_profissionais (usuario_id,tipo_profissional,conselho_tipo,conselho_numero,conselho_uf,status_verificacao) VALUES (?,'Médico','CRM','FICTICIO-A','SP','verificada')", [doctor]);
         await setup.execute("INSERT INTO consultorios_profissionais (clinica_id,titular_usuario_id,status) VALUES (?,?,'ativo')", [own,doctor]);
@@ -70,6 +76,7 @@ test('MySQL 8: upgrade 015, API clínica, versões, concorrência, isolamento e 
         const apOther = await appointment(a,patientA,px,other,'2020-01-01','realizada');
         const apB = await appointment(b,patientB,pb,doctor,'2020-01-01','realizada');
         const apOwn = await appointment(own,patientOwn,po,doctor,'2020-01-01','realizada');
+        await setup.execute("INSERT INTO consultorio_locais (clinica_id,nome,endereco_linha,cidade,uf,status) VALUES (?, 'Local Fictício Centro', 'Rua Sintética, 100', 'Cidade Fictícia', 'PR', 'ativo'), (?, 'Local Fictício Norte', 'Avenida de Teste, 200', 'Cidade Fictícia', 'PR', 'ativo')",[own,own]);
         const cancelled = await appointment(a,patientA,pa,doctor,'2020-01-02','cancelada');
         const future = await appointment(a,patientA,pa,doctor,'2099-01-01','agendada');
         const noShow = await appointment(a,patientA,pa,doctor,'2020-01-03','nao_compareceu');
@@ -114,7 +121,8 @@ test('MySQL 8: upgrade 015, API clínica, versões, concorrência, isolamento e 
         const express = require('express'), jwt = require('jsonwebtoken');
         pool = require('../config/database');
         const app = express(); app.use(express.json()); app.use('/api',require('../routes'));
-        server = await new Promise(resolve => { const s = app.listen(0,'127.0.0.1',()=>resolve(s)); });
+        if(browserEnabled)require('../support/clinical-browser-fixture').mountStatic(app);
+        server = await new Promise((resolve,reject) => { const s = app.listen(browserEnabled?3000:0,'127.0.0.1',()=>resolve(s)); s.once('error',reject); });
         const url = 'http://127.0.0.1:'+server.address().port+'/api/prontuarios';
         const token = (uid, clinic, version) => jwt.sign({sub:String(uid),token_type:'clinic',clinic_id:clinic,membership_version:version},secret,{algorithm:'HS256',expiresIn:'10m'});
         const ta = token(doctor,a,va), tb = token(doctor,b,vb), to = token(doctor,own,vo), tx = token(other,a,vOther);
@@ -127,6 +135,23 @@ test('MySQL 8: upgrade 015, API clínica, versões, concorrência, isolamento e 
         }
         assert.equal((await request(ta,'GET','/1')).status,503);
         require('../support/clinical-record-crypto').enableSyntheticFixture();
+        if(browserEnabled){
+            const password=randomBytes(24).toString('hex');
+            const hash=await require('bcryptjs').hash(password,10);
+            await setup.execute('UPDATE usuarios SET senha_hash=? WHERE id IN (?,?)',[hash,doctor,secretary]);
+            await require('../support/clinical-browser-fixture').runBrowser({
+                setup,doctor,secretary,clinicA:a,clinicB:b,clinicOwn:own,ap,apB,apOwn,apOther,discardAp,password
+            });
+            return;
+        }
+        assert.deepEqual((await request(ta,'GET','/capacidade')).body,{experimental:true,identificacao_profissional:true});
+        const [[profileNumber]]=await setup.execute('SELECT conselho_numero FROM profissionais WHERE clinica_id=? AND usuario_id=?',[a,doctor]);
+        await setup.execute('UPDATE profissionais SET conselho_numero=NULL WHERE clinica_id=? AND usuario_id=?',[a,doctor]);
+        assert.equal((await request(ta,'GET','/capacidade')).body.identificacao_profissional,false);
+        await setup.execute('UPDATE profissionais SET conselho_numero=? WHERE clinica_id=? AND usuario_id=?',[profileNumber.conselho_numero,a,doctor]);
+        assert.equal((await request(ta,'GET','/consultas/'+ap)).body.registro,null);
+        assert.equal((await request(tb,'GET','/consultas/'+ap)).status,404);
+        assert.equal((await request(tx,'GET','/consultas/'+ap)).status,404);
         const clinical = { conteudo:{queixa:'FICTICIO_CONTEUDO_PRIVADO',evolucao:'Evolução de teste',conduta:'Conduta de teste'} };
         assert.equal((await request(null,'GET','/1')).status,401);
         for (const t of [token(admin,a,vAdmin),token(secretary,a,vSecretary),token(patientUser,a,vPatient),token(operator,a,1)]) {
@@ -156,6 +181,7 @@ test('MySQL 8: upgrade 015, API clínica, versões, concorrência, isolamento e 
         const created = await Promise.all([request(ta,'POST','/consultas/'+ap,clinical),request(ta,'POST','/consultas/'+ap,clinical)]);
         assert.deepEqual(created.map(x=>x.status).sort(),[201,409]);
         const id = created.find(x=>x.status===201).body.id;
+        assert.equal(Number((await request(ta,'GET','/consultas/'+ap)).body.registro.id),id);
         assert.equal((await request(ta,'GET','/'+id)).body.versao_atual.conteudo.queixa,clinical.conteudo.queixa);
         const [[plainColumns]] = await setup.execute('SELECT autor_snapshot,conteudo FROM prontuario_versoes WHERE clinica_id=? AND registro_id=? AND versao=1',[a,id]);
         assert.deepEqual(plainColumns,{autor_snapshot:null,conteudo:null});
@@ -191,6 +217,12 @@ test('MySQL 8: upgrade 015, API clínica, versões, concorrência, isolamento e 
         await setup.execute('UPDATE prontuario_chaves SET ativa=NULL WHERE clinica_id=? AND ativa=1',[a]);
         const addendum = await request(ta,'POST','/'+id+'/adendos',{versao:3,conteudo:{texto:'Adendo fictício',motivo:'Correção fictícia'}});
         assert.equal(addendum.status,200);
+        const finalDetail = await request(ta,'GET','/'+id);
+        assert.equal(finalDetail.status,200);
+        assert.equal(finalDetail.body.versao_atual.tipo,'adendo');
+        assert.equal(finalDetail.body.versao_finalizada.tipo,'finalizacao');
+        assert.equal(finalDetail.body.versao_finalizada.conteudo.evolucao,clinical.conteudo.evolucao);
+        assert.equal(finalDetail.body.versao_finalizada.autor_snapshot.nome_exibicao,'Médico Fictício');
         const history = await request(ta,'GET','/'+id+'/versoes');
         assert.equal(history.status,200);
         assert.deepEqual(history.body.itens.map(v=>v.tipo),['adendo','finalizacao','rascunho','rascunho']);
