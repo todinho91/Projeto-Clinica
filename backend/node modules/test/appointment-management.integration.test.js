@@ -187,7 +187,7 @@ test('MySQL 8 valida concorrência, transições, rollback e isolamento da agend
             ...professionalAuroraContext,
             tenant: { ...professionalAuroraContext.tenant, isPractice: true }, workspaceOwner: true,
             body: { paciente_id: auroraPatientId, profissional_id: auroraProfessionalId,
-                especialidade_id: auroraSpecialty, inicio_local: '2032-05-10T09:00',
+                especialidade_id: auroraSpecialty, inicio_local: '2032-05-10T14:00',
                 duracao_minutos: 30, consultorio_local_id: locationTwo }
         };
         const conflictAcrossLocal = response();
@@ -195,7 +195,7 @@ test('MySQL 8 valida concorrência, transições, rollback e isolamento da agend
         assert.equal(conflictAcrossLocal.statusCode, 409, 'a consulta antiga sem local continua bloqueando o horário');
         const adjacentPractice = response();
         await controller.agendarConsulta({ ...practiceRequest, body: { ...practiceRequest.body,
-            inicio_local: '2032-05-10T09:30' } }, adjacentPractice);
+            inicio_local: '2032-05-10T14:30' } }, adjacentPractice);
         assert.equal(adjacentPractice.statusCode, 201, 'horários adjacentes não se sobrepõem');
         await setup.execute(`INSERT INTO clinica_usuarios (clinica_id, usuario_id, papel, status)
             VALUES (?, ?, 'profissional', 'ativo')`, [horizonteId, professionalAuroraUser]);
@@ -217,26 +217,26 @@ test('MySQL 8 valida concorrência, transições, rollback e isolamento da agend
         await controller.agendarConsulta({
             ...actorContext(horizonteId, professionalAuroraUser, 'profissional'),
             body: { paciente_id: horizontePatientId, profissional_id: crossProfessionalId,
-                especialidade_id: horizonteSpecialty, inicio_local: '2032-05-10T09:30', duracao_minutos: 30 }
+                especialidade_id: horizonteSpecialty, inicio_local: '2032-05-10T14:30', duracao_minutos: 30 }
         }, crossContextReservation);
         assert.equal(crossContextReservation.statusCode, 409, 'a mesma identidade verificada não pode reservar simultaneamente em outra clínica');
         const simultaneousPractice = response(); const simultaneousInstitution = response();
         await Promise.all([
-            controller.agendarConsulta({ ...practiceRequest, body: { ...practiceRequest.body, inicio_local: '2032-05-10T10:30' } }, simultaneousPractice),
+            controller.agendarConsulta({ ...practiceRequest, body: { ...practiceRequest.body, inicio_local: '2032-05-10T15:30' } }, simultaneousPractice),
             controller.agendarConsulta({ ...actorContext(horizonteId, professionalAuroraUser, 'profissional'),
                 body: { paciente_id: horizontePatientId, profissional_id: crossProfessionalId,
-                    especialidade_id: horizonteSpecialty, inicio_local: '2032-05-10T10:30', duracao_minutos: 30 }
+                    especialidade_id: horizonteSpecialty, inicio_local: '2032-05-10T15:30', duracao_minutos: 30 }
             }, simultaneousInstitution)
         ]);
         assert.deepEqual([simultaneousPractice.statusCode, simultaneousInstitution.statusCode].sort(), [201, 409],
             'duas requisições concorrentes em contextos diferentes devem serializar na identidade verificada');
         const localChange = response();
-        await controller.agendarConsulta({ ...practiceRequest, body: { ...practiceRequest.body, inicio_local: '2032-05-10T12:00' } }, localChange);
+        await controller.agendarConsulta({ ...practiceRequest, body: { ...practiceRequest.body, inicio_local: '2032-05-10T16:00' } }, localChange);
         assert.equal(localChange.statusCode, 201);
         const rescheduledLocation = response();
         await controller.reschedule({ ...practiceRequest, params: { id: String(localChange.body.id) }, body: {
             paciente_id: auroraPatientId, profissional_id: auroraProfessionalId, especialidade_id: auroraSpecialty,
-            inicio_local: '2032-05-10T12:30', duracao_minutos: 30, versao: 1, consultorio_local_id: locationOne
+            inicio_local: '2032-05-10T16:30', duracao_minutos: 30, versao: 1, consultorio_local_id: locationOne
         } }, rescheduledLocation);
         assert.equal(rescheduledLocation.statusCode, 200, 'reagendamento pode trocar o local mantendo a versão');
         const [rescheduledRows] = await setup.execute(`SELECT c.consultorio_local_id, h.local_anterior_id, h.local_novo_id
