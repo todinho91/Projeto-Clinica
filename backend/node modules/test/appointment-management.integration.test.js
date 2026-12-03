@@ -375,10 +375,11 @@ test('MySQL 8 valida concorrência, transições, rollback e isolamento da agend
         assert.equal(conflictingBlock.statusCode, 409);
         const incompatibleWeekly = response();
         await availabilityController.replaceWeeklyAvailability({
-            ...secretaryAuroraContext,
+            ...professionalAuroraContext,
+            tenant: { ...professionalAuroraContext.tenant, isPractice: true }, workspaceOwner: true,
             params: { professionalId: String(auroraProfessionalId) },
-            body: { intervalos: [
-                { dia_semana: 1, tipo: 'atendimento', inicio: '15:00', fim: '18:00' }
+            body: { consultorio_local_id: locationTwo, intervalos: [
+                { dia_semana: 1, tipo: 'atendimento', inicio: '16:01', fim: '18:00' }
             ] }
         }, incompatibleWeekly);
         assert.equal(incompatibleWeekly.statusCode, 409);
