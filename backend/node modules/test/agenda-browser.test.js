@@ -61,14 +61,26 @@ async function installCommon(page) {
             locais: appointmentFixture.locais, agenda_pessoal_disponivel: true
         };
         else if (pathname === '/consultas/calendario') body = { consultas: [] };
-        else if (pathname === '/consultas/agenda-pessoal') body = {
-            consultas: [{ id: 31, clinica_id: 41, paciente_id: 21, paciente_nome: 'Paciente de Teste',
+        else if (pathname === '/consultas/agenda-pessoal') {
+            const page = Number(url.searchParams.get('pagina') || 1);
+            const item = { id: 31, clinica_id: 41, paciente_id: 21, paciente_nome: 'Paciente de Teste',
                 profissional_id: 9, especialidade_nome: 'Clínica Geral', consultorio_local_id: 4,
                 local_nome: 'Unidade Centro', contexto_nome: 'Consultório Sintético', status: 'confirmada', versao: 1,
-                inicio_local: '2032-05-10T09:00', fim_local: '2032-05-10T09:30' }],
-            horarios_indisponiveis: [{ inicio_local: '2032-05-10T12:00', fim_local: '2032-05-10T13:00', rotulo: 'Indisponível' }],
-            paginacao: { pagina: 1, limite: 50, proxima_pagina: null }
-        };
+                inicio_local: '2032-05-10T09:00', fim_local: '2032-05-10T09:30',
+                inicio_agenda_local: '2032-05-10T09:00', fim_agenda_local: '2032-05-10T09:30' };
+            body = {
+                timezone: 'America/Sao_Paulo',
+                consultas: page === 1 ? Array.from({ length: 50 }, (_, index) => ({
+                    ...item, id: item.id + index
+                })) : [{ ...item, id: 90, paciente_nome: 'Paciente da segunda página' },
+                    { ...item, id: 91, clinica_id: 99, paciente_nome: 'NOME_EXTERNO_PRIVADO',
+                        contexto_nome: 'CLINICA_EXTERNA_PRIVADA', especialidade_nome: 'ESPECIALIDADE_EXTERNA_PRIVADA',
+                        inicio_local: '2032-05-10T10:00', fim_local: '2032-05-10T10:30',
+                        inicio_agenda_local: '2032-05-10T11:00', fim_agenda_local: '2032-05-10T11:30' }],
+                horarios_indisponiveis: [{ inicio_local: '2032-05-10T12:00', fim_local: '2032-05-10T13:00', rotulo: 'Indisponível' }],
+                paginacao: { pagina: page, limite: 50, proxima_pagina: page === 1 ? 2 : null }
+            };
+        }
         else if (pathname === '/consultas' && route.request().method() === 'POST') body = { id: 45, message: 'Consulta agendada com sucesso.' };
         else return route.fulfill({ status: 404, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ error: `Rota sintética ausente: ${pathname}` }) });
         return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(body) });
@@ -112,7 +124,11 @@ test('Playwright agenda multilocal: reserva, agenda pessoal e responsividade', {
     await calendar.locator('#calendar-personal-toggle').waitFor({ state: 'visible' });
     await calendar.locator('#calendar-personal-toggle').click();
     await calendar.getByText('Paciente de Teste').first().waitFor();
-    await calendar.getByText('Indisponível · 12:00–13:00').waitFor();
+    await calendar.getByText('Indisponível · 12:00–13:00', { exact: true }).waitFor();
+    await calendar.getByText('Paciente da segunda página', { exact: true }).waitFor();
+    await calendar.getByText('Indisponível · 11:00–11:30', { exact: true }).waitFor();
+    assert.equal(await calendar.locator('#calendar-grid .vitalis-calendar-event').count(), 53);
+    assert.doesNotMatch(await calendar.locator('#calendar-grid').textContent(), /NOME_EXTERNO_PRIVADO|CLINICA_EXTERNA_PRIVADA|ESPECIALIDADE_EXTERNA_PRIVADA|undefined/);
     await calendar.screenshot({ path: path.join(output, 'agenda-pessoal-desktop-1366.png'), fullPage: true });
 
     for (const viewport of viewports) {

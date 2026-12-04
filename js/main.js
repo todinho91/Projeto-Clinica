@@ -2305,6 +2305,10 @@ async function setupCalendarPage() {
     let selectedDate = '';
     let personalMode = false;
     let personalAvailable = false;
+    const calendarToken = session.clinicToken;
+    const calendarIdentity = session.identityToken;
+    const sameSession = () => session.clinicToken === calendarToken
+        && session.identityToken === calendarIdentity && String(session.activeClinic?.id) === String(clinic.id);
 
     const dateFromKey = (key) => new Date(`${key}T00:00:00Z`);
     const dateKey = (date) => date.toISOString().slice(0, 10);
@@ -2343,7 +2347,7 @@ async function setupCalendarPage() {
             periodLabel.textContent = formatDateKey(period.start, {
                 weekday: 'long', day: '2-digit', month: 'long', year: 'numeric'
             });
-        } else if (view === 'week') {
+        } else if (view === 'week' || view === 'list') {
             periodLabel.textContent = `${formatDateKey(period.start, { day: '2-digit', month: 'short' })} – ${formatDateKey(period.end, { day: '2-digit', month: 'short', year: 'numeric' })}`;
         } else {
             periodLabel.textContent = formatDateKey(`${referenceDate.slice(0, 7)}-01`, {
@@ -2366,7 +2370,7 @@ async function setupCalendarPage() {
         const meta = statusMeta(item.status);
         const event = document.createElement('button');
         event.type = 'button';
-        event.className = `vitalis-calendar-event vitalis-calendar-event-${item.status.replaceAll('_', '-')}`;
+        event.className = item.bloqueio_pessoal ? 'vitalis-calendar-event' : `vitalis-calendar-event vitalis-calendar-event-${item.status.replaceAll('_', '-')}`;
         if (compact) event.classList.add('is-compact');
         event.dataset.consultaId = String(item.id);
         event.setAttribute('aria-label', item.bloqueio_pessoal
@@ -2385,10 +2389,13 @@ async function setupCalendarPage() {
         local.style.setProperty('--vitalis-location-color', locationColor);
         local.textContent = item.local_nome || 'Local não informado';
         const badge = document.createElement('span'); badge.className = `vitalis-status ${meta[1]}`; badge.textContent = meta[0];
-        event.append(time, patient, details);
-        if (!item.bloqueio_pessoal) event.append(local);
-        event.append(badge);
-        if (!item.bloqueio_pessoal) event.addEventListener('click', () => openAppointment(item));
+        if (item.bloqueio_pessoal) {
+            event.append(time);
+            event.disabled = true;
+        } else {
+            event.append(time, patient, details, local, badge);
+            event.addEventListener('click', () => openAppointment(item));
+        }
         return event;
     }
 
@@ -2397,6 +2404,13 @@ async function setupCalendarPage() {
         const card = document.createElement('article');
         card.className = `vitalis-calendar-detail vitalis-calendar-event-${item.status.replaceAll('_', '-')}`;
         card.dataset.consultaId = String(item.id);
+        if (item.bloqueio_pessoal) {
+            card.className = 'vitalis-calendar-detail';
+            const unavailable = document.createElement('strong');
+            unavailable.textContent = `Indisponível · ${item.inicio_local.slice(11, 16)}–${item.fim_local.slice(11, 16)}`;
+            card.append(unavailable);
+            return card;
+        }
         const period = document.createElement('div'); period.className = 'vitalis-calendar-detail-period';
         const time = document.createElement('strong');
         time.textContent = `${item.inicio_local.slice(11, 16)}–${item.fim_local.slice(11, 16)}`;
@@ -2560,35 +2574,53 @@ async function setupCalendarPage() {
         grid.setAttribute('aria-busy', 'false');
     }
 
+    function clearCalendar() {
+        appointments = [];
+        grid.replaceChildren();
+        selectionList.replaceChildren();
+        selection.hidden = true;
+    }
+
     async function loadCalendar() {
         const period = currentPeriod();
         const key = [view, period.start, period.end, professionalFilter.value, specialtyFilter.value, locationFilter?.value || '', statusFilter.value, personalMode].join(':');
         const ticket = gate.begin(key);
+        const isCurrent = () => gate.isCurrent(ticket, key) && sameSession() && !document.hidden;
+        clearCalendar();
+        if (!isCurrent()) return;
         grid.setAttribute('aria-busy', 'true');
-        const params = new URLSearchParams({
-            data_inicio: period.start, data_fim: period.end, status: statusFilter.value
-        });
-        if (professionalFilter.value) params.set('profissional_id', professionalFilter.value);
-        if (specialtyFilter.value) params.set('especialidade_id', specialtyFilter.value);
-        if (!personalMode && locationFilter?.value) params.set('consultorio_local_id', locationFilter.value);
+        updatePeriodLabel(period);
+        showMessage(status, 'Carregando agenda…', 'muted');
+        const params = new URLSearchParams({ data_inicio: period.start, data_fim: period.end });
         try {
-            const endpoint = personalMode ? '/consultas/agenda-pessoal' : '/consultas/calendario';
-            const data = await apiRequest(`${endpoint}?${params}`);
-            if (!gate.isCurrent(ticket, key)) return;
-            appointments = data.consultas || [];
             if (personalMode) {
-                const unavailable = (data.horarios_indisponiveis || []).map((item, index) => ({
-                    id: `indisponivel-${index}`, inicio_local: item.inicio_local, fim_local: item.fim_local,
-                    paciente_nome: 'Indisponível', profissional_nome: '', especialidade_nome: '',
-                    status: 'confirmada', bloqueio_pessoal: true
-                }));
-                appointments = [...appointments, ...unavailable];
+                const data = await VitalisCore.loadPersonalCalendar(
+                    page => apiRequest('/consultas/agenda-pessoal?' + new URLSearchParams({
+                        ...Object.fromEntries(params), pagina: String(page), limite: '50'
+                    }), { cache: 'no-store' }),
+                    clinic.id, isCurrent
+                );
+                if (!data || !isCurrent()) return;
+                if (data.timezone !== timeZone) throw new Error('O fuso da agenda mudou. Recarregue a página.');
+                appointments = VitalisCore.personalCalendarDays(data.items, period.dates);
+                renderCalendar();
+                showMessage(status, `${data.items.length} compromisso(s) no período selecionado.`, 'muted');
+            } else {
+                params.set('status', statusFilter.value);
+                if (professionalFilter.value) params.set('profissional_id', professionalFilter.value);
+                if (specialtyFilter.value) params.set('especialidade_id', specialtyFilter.value);
+                if (!personalMode && locationFilter?.value) params.set('consultorio_local_id', locationFilter.value);
+                const data = await apiRequest(`/consultas/calendario?${params}`, { cache: 'no-store' });
+                if (!isCurrent()) return;
+                appointments = data.consultas || [];
+                renderCalendar();
+                showMessage(status, `${appointments.length} compromisso(s) no período selecionado.`, 'muted');
             }
-            renderCalendar();
-            showMessage(status, `${appointments.length} compromisso(s) no período selecionado.`, 'muted');
         } catch (error) {
             if (!gate.isCurrent(ticket, key)) return;
-            grid.setAttribute('aria-busy', 'false'); showMessage(status, error.message);
+            clearCalendar();
+            grid.setAttribute('aria-busy', 'false');
+            showMessage(status, error.message);
         }
     }
 
@@ -2626,11 +2658,11 @@ async function setupCalendarPage() {
         button.addEventListener('click', () => selectView(button.dataset.calendarView));
     });
     document.getElementById('calendar-previous').addEventListener('click', () => {
-        referenceDate = view === 'month' ? addMonths(referenceDate, -1) : addDays(referenceDate, view === 'week' ? -7 : -1);
+        referenceDate = view === 'month' ? addMonths(referenceDate, -1) : addDays(referenceDate, ['week', 'list'].includes(view) ? -7 : -1);
         loadCalendar();
     });
     document.getElementById('calendar-next').addEventListener('click', () => {
-        referenceDate = view === 'month' ? addMonths(referenceDate, 1) : addDays(referenceDate, view === 'week' ? 7 : 1);
+        referenceDate = view === 'month' ? addMonths(referenceDate, 1) : addDays(referenceDate, ['week', 'list'].includes(view) ? 7 : 1);
         loadCalendar();
     });
     document.getElementById('calendar-today').addEventListener('click', () => { referenceDate = today; loadCalendar(); });
@@ -2659,7 +2691,7 @@ async function setupCalendarPage() {
     grid.addEventListener('keydown', (event) => {
         if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
         const controls = [...grid.querySelectorAll(
-            '.vitalis-calendar-day-select, .vitalis-calendar-event, .vitalis-calendar-more'
+            '.vitalis-calendar-day-select, .vitalis-calendar-event:not(:disabled), .vitalis-calendar-more'
         )];
         const current = controls.indexOf(document.activeElement);
         if (current < 0 || !controls.length) return;
@@ -2669,8 +2701,12 @@ async function setupCalendarPage() {
         controls[target].focus();
     });
     const timer = window.setInterval(() => { if (!document.hidden) loadCalendar(); }, 30000);
-    window.addEventListener('pagehide', () => window.clearInterval(timer), { once: true });
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) loadCalendar(); });
+    window.addEventListener('pagehide', () => { window.clearInterval(timer); gate.invalidate(); clearCalendar(); }, { once: true });
+    window.addEventListener('storage', () => { if (!sameSession()) { gate.invalidate(); clearCalendar(); } });
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) { gate.invalidate(); clearCalendar(); }
+        else loadCalendar();
+    });
     selectView('week');
 }
 
