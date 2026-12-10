@@ -146,11 +146,16 @@ async function runBrowser({setup,doctor,secretary,clinicA,clinicB,clinicOwn,ap,a
             await agendaPage.locator('#calendar-personal-toggle').waitFor({state:'visible'});
             await agendaPage.locator('#calendar-personal-toggle').click();
             await agendaPage.waitForFunction(()=>document.querySelector('#calendar-status')?.textContent.includes('52 compromisso(s)'),null,{timeout:20000});
-            assert.equal(await agendaPage.locator('#calendar-grid .vitalis-calendar-event').count(),52);
+            assert.equal(await agendaPage.locator('#calendar-grid .vitalis-calendar-event').count(),4,
+                'a grade semanal limita a quatro consultas e mantém as demais acessíveis');
+            assert.equal(await agendaPage.locator('#calendar-grid .vitalis-calendar-more').count(),1);
+            await agendaPage.locator('#calendar-grid .vitalis-calendar-more').click();
             const busyText='Indisponível · '+foreign.inicio_agenda_local.slice(11,16)+'–'+foreign.fim_agenda_local.slice(11,16);
-            await agendaPage.getByText(busyText,{exact:true}).waitFor({timeout:10000});
+            await agendaPage.locator('#calendar-selection-list').getByText(busyText,{exact:true}).waitFor({timeout:10000});
+            assert.equal(await agendaPage.locator('#calendar-selection-list [data-consulta-id]').count(),52,
+                'paginação apresenta todos os compromissos sem duplicação');
             assert.equal(await agendaPage.locator('#calendar-grid [data-consulta-id="'+foreign.id+'"]').count(),0);
-            assert.doesNotMatch(await agendaPage.locator('#calendar-grid').textContent(),/Horizonte Fictícia|undefined/);
+            assert.doesNotMatch(await agendaPage.locator('#calendar-selection-list').textContent(),/Horizonte Fictícia|undefined/);
             await agendaPage.close();
         }finally{
             for(const [clinic,id] of inserted)await setup.execute('DELETE FROM consultas WHERE clinica_id=? AND id=?',[clinic,id]);
