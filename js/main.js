@@ -559,6 +559,27 @@ async function setupProfessionalStartPage() {
         };
 
         verification.textContent = labels[estado] || 'Situação indisponível';
+
+        const practiceLabels = {
+            verificada: 'Pronto para configurar',
+            pendente: 'Disponível após a verificação',
+            suspensa: 'Registro suspenso',
+            ausente: 'Cadastre seu registro',
+            erro: 'Situação indisponível'
+        };
+
+        const practiceLabel = practiceLabels[estado] || 'Situação indisponível';
+
+        document.getElementById('onboarding-practice').textContent = practiceLabel;
+        document.getElementById('practice-create-label').textContent = practiceLabel;
+
+        const displayName = document.getElementById('practice-display-name');
+
+        if (estado === 'verificada' &&
+            !displayName.value.trim() &&
+            typeof session.user?.nome === 'string') {
+            displayName.value = session.user.nome.slice(0, 160);
+        }
         help.hidden = estado === 'verificada';
         message.textContent = messages[estado] || '';
         refresh.hidden = !['pendente', 'suspensa', 'erro'].includes(estado);
@@ -645,6 +666,10 @@ async function setupPracticePage() {
         cepGate.invalidate(); clearTimeout(cepTimer); cepStatus.textContent = '';
     }
     function startLocationEdit(location) {
+        cepGate.invalidate();
+        clearTimeout(cepTimer);
+        cepStatus.textContent = '';
+
         editingLocationId = location.id;
         document.getElementById('practice-location-form-title').textContent = 'Editar local';
         document.getElementById('practice-location-submit').textContent = 'Salvar alterações';
@@ -740,8 +765,24 @@ async function setupPracticePage() {
                 edit.className = 'btn btn-sm btn-outline-primary'; edit.textContent = 'Editar';
                 edit.setAttribute('aria-label', `Editar local ${location.nome}`);
                 edit.addEventListener('click', () => startLocationEdit(location));
+                const remove = document.createElement('button'); remove.type = 'button';
+                remove.className = 'btn btn-sm btn-outline-danger';
+                remove.textContent = 'Excluir';
+                remove.setAttribute('aria-label', `Excluir local ${location.nome}`);
+                remove.addEventListener('click', async () => {
+                    if (!await window.VitalisConfirm.ask(
+                        `Excluir definitivamente ${location.nome} se não houver histórico? Locais com consultas ou disponibilidade serão preservados e desativados.`
+                    )) return;
+                    try {
+                        const result = await apiRequest(`/consultorio/locais/${location.id}`, {
+                            method: 'DELETE'
+                        });
+                        showMessage(status, result.message, 'success');
+                        await load();
+                    } catch (error) { showMessage(status, error.message); }
+                });
                 const actions = document.createElement('div'); actions.className = 'vitalis-practice-location-actions';
-                actions.append(edit, button);
+                actions.append(edit, button, remove);
                 card.append(details, actions); list.append(card);
             });
         } catch (error) { showMessage(status, error.message); }
@@ -763,6 +804,16 @@ async function setupPracticePage() {
         } catch (error) { showMessage(status, error.message); }
     });
     document.getElementById('cancel-location-edit').addEventListener('click', resetLocationForm);
+    document.getElementById('location-cep-search').addEventListener('click', () => {
+        clearTimeout(cepTimer);
+        if (locationCep.value.replace(/\D/g, '').length !== 8) {
+            cepGate.invalidate();
+            cepStatus.textContent = 'Informe um CEP com oito digitos.';
+            locationCep.focus();
+            return;
+        }
+        lookupLocationCep();
+    });
     locationCep.addEventListener('input', () => {
         locationCep.value = VitalisCore.formatCep(locationCep.value);
         cepGate.invalidate(); clearTimeout(cepTimer); cepStatus.textContent = '';
@@ -1085,7 +1136,10 @@ async function setupAvailabilityPage() {
         return element;
     }
 
+    let availabilityIntervalSequence = 0;
+
     function addInterval(data = {}) {
+        const intervalId = ++availabilityIntervalSequence;
         const row = document.createElement('div');
         row.className = 'vitalis-availability-interval';
         const day = document.createElement('select');
@@ -1114,6 +1168,11 @@ async function setupAvailabilityPage() {
         remove.setAttribute('aria-label', 'Remover intervalo');
         remove.innerHTML = '<i class="bi bi-trash"></i><span class="d-sm-none"> Remover</span>';
         remove.addEventListener('click', () => row.remove());
+        day.id = `availability-day-${intervalId}`;
+        type.id = `availability-type-${intervalId}`;
+        start.id = `availability-start-${intervalId}`;
+        end.id = `availability-end-${intervalId}`;
+
         row.append(day, type, start, end, remove);
         intervalList.append(row);
     }
@@ -1211,7 +1270,7 @@ async function setupAvailabilityPage() {
             intervalList.replaceChildren();
             data.intervalos.forEach(addInterval);
             renderBlocks(data.bloqueios, professionalId);
-            timezone.textContent = data.timezone;
+            startVitalisSharedClock('disponibilidade-timezone', data.timezone);
             loadedProfessionalId = professionalId;
             setProtectedControlsDisabled(mutationInProgress);
             content.hidden = false;
@@ -1266,7 +1325,7 @@ async function setupAvailabilityPage() {
 
     try {
         const data = await apiRequest('/disponibilidade/contexto');
-        timezone.textContent = data.timezone;
+        startVitalisSharedClock('disponibilidade-timezone', data.timezone);
         const locations = Array.isArray(data.locais) ? data.locais : [];
         if (practice && locationSelect) {
             locationWrap.hidden = false;
@@ -2366,6 +2425,15 @@ async function setupCalendarPage() {
         }[value] || [value, ''];
     }
 
+    function calendarLocationBadge(item) {
+        const local = document.createElement('small'); local.className = 'vitalis-calendar-location';
+        const locationColors = ['#1769aa', '#16806a', '#a34f91', '#b45a1b', '#6c5bb5', '#347d9a'];
+        const locationColor = locationColors[(Math.abs(Number(item.consultorio_local_id) || 0)) % locationColors.length];
+        local.style.setProperty('--vitalis-location-color', locationColor);
+        local.textContent = item.local_nome || 'Local não informado';
+        return local;
+    }
+
     function eventCard(item, compact = false) {
         const meta = statusMeta(item.status);
         const event = document.createElement('button');
@@ -2383,11 +2451,7 @@ async function setupCalendarPage() {
         const patient = document.createElement('span'); patient.textContent = item.paciente_nome;
         const details = document.createElement('small');
         details.textContent = item.bloqueio_pessoal ? '' : `${item.profissional_nome}${item.especialidade_nome ? ` · ${item.especialidade_nome}` : ''}`;
-        const local = document.createElement('small'); local.className = 'vitalis-calendar-location';
-        const locationColors = ['#1769aa', '#16806a', '#a34f91', '#b45a1b', '#6c5bb5', '#347d9a'];
-        const locationColor = locationColors[(Math.abs(Number(item.consultorio_local_id) || 0)) % locationColors.length];
-        local.style.setProperty('--vitalis-location-color', locationColor);
-        local.textContent = item.local_nome || 'Local não informado';
+        const local = calendarLocationBadge(item);
         const badge = document.createElement('span'); badge.className = `vitalis-status ${meta[1]}`; badge.textContent = meta[0];
         if (item.bloqueio_pessoal) {
             event.append(time);
@@ -2421,6 +2485,9 @@ async function setupCalendarPage() {
         const specialty = document.createElement('small');
         specialty.textContent = item.especialidade_nome || 'Especialidade não informada';
         card.append(period, patient, professional, specialty);
+        if (practice || item.local_nome) {
+            card.append(calendarLocationBadge(item));
+        }
         const confirmationBadge = confirmationStateBadge(item.confirmacao_estado, item.confirmacao_canal);
         if (confirmationBadge) card.append(confirmationBadge);
         if (!isProfessional && ['agendada', 'confirmada'].includes(item.status)) {
@@ -2508,10 +2575,36 @@ async function setupCalendarPage() {
         if (view !== 'month') selection.hidden = true;
         if (view === 'list') {
             const list = document.createElement('div'); list.className = 'vitalis-calendar-list';
-            [...appointments].sort((a, b) => a.inicio_local.localeCompare(b.inicio_local)).forEach((item) => {
-                const day = document.createElement('h3'); day.className = 'vitalis-calendar-list-date';
-                day.textContent = formatDateKey(item.inicio_local.slice(0, 10), { weekday: 'long', day: '2-digit', month: 'long' });
-                const card = eventCard(item, false); list.append(day, card);
+            let currentDate = null;
+            let events = null;
+
+            [...appointments].sort((a, b) =>
+                a.inicio_local.localeCompare(b.inicio_local)
+            ).forEach((item) => {
+                const key = item.inicio_local.slice(0, 10);
+
+                if (key !== currentDate) {
+                    currentDate = key;
+
+                    const group = document.createElement('section');
+                    group.className = 'vitalis-calendar-list-day';
+
+                    const day = document.createElement('h3');
+                    day.className = 'vitalis-calendar-list-date';
+                    day.textContent = formatDateKey(key, {
+                        weekday: 'long',
+                        day: '2-digit',
+                        month: 'long'
+                    });
+
+                    events = document.createElement('div');
+                    events.className = 'vitalis-calendar-events';
+
+                    group.append(day, events);
+                    list.append(group);
+                }
+
+                events.append(eventCard(item, false));
             });
             grid.append(list); grid.setAttribute('aria-busy', 'false'); return;
         }
@@ -2542,12 +2635,15 @@ async function setupCalendarPage() {
             })}, ${dayAppointments.length} consulta(s)`);
             if (key === today) dayButton.setAttribute('aria-current', 'date');
             let markers = null;
-            const visibleAppointments = view === 'month' ? dayAppointments.slice(0, 3) : dayAppointments;
+            const visibleLimit = view === 'month' ? 3
+                : view === 'week' ? 4 : dayAppointments.length;
+            const visibleAppointments = dayAppointments.slice(0, visibleLimit);
             visibleAppointments.forEach((item) => events.append(eventCard(item, view === 'month')));
-            if (view === 'month' && dayAppointments.length > 3) {
+            if (dayAppointments.length > visibleLimit) {
                 const more = document.createElement('button'); more.type = 'button';
                 more.className = 'vitalis-calendar-more';
-                more.textContent = `+ ${dayAppointments.length - 3} consultas`;
+                const remaining = dayAppointments.length - visibleLimit;
+                more.textContent = `+ ${remaining} ${remaining === 1 ? 'consulta' : 'consultas'}`;
                 more.addEventListener('click', () => openDay(key)); events.append(more);
             }
             if (view === 'month' && dayAppointments.length) {
@@ -2636,7 +2732,7 @@ async function setupCalendarPage() {
     try {
         const context = await apiRequest('/consultas/calendario/contexto');
         timeZone = context.timezone; today = context.today; referenceDate = today;
-        document.getElementById('calendar-timezone').textContent = timeZone;
+        startVitalisSharedClock('calendar-timezone', timeZone);
         context.profissionais.forEach((item) => professionalFilter.append(new Option(item.nome_exibicao, String(item.id))));
         context.especialidades.forEach((item) => specialtyFilter.append(new Option(item.nome, String(item.id))));
         const locations = Array.isArray(context.locais) ? context.locais : [];
@@ -2936,7 +3032,12 @@ async function setupAppointmentsPage() {
             const confirmationBadge = confirmationStateBadge(item.confirmacao_estado, item.confirmacao_canal);
             if (confirmationBadge) status.append(confirmationBadge);
             row.append(status);
-            const actions = document.createElement('td'); actions.dataset.label = 'Ações'; actions.className = 'vitalis-appointment-actions';
+            const actionsCell = document.createElement('td');
+            actionsCell.dataset.label = 'Ações';
+            actionsCell.className = 'vitalis-agenda-actions-cell';
+            const actions = document.createElement('div');
+            actions.className = 'vitalis-appointment-actions';
+            actionsCell.append(actions);
             if (['agendada', 'confirmada'].includes(item.status)) {
                 if (!['confirmada', 'recusada'].includes(item.confirmacao_estado)) {
                     actions.append(actionButton('Solicitar confirmação',
@@ -2970,7 +3071,7 @@ async function setupAppointmentsPage() {
                 ) }
             ]));
             if (!actions.children.length) actions.textContent = 'Histórico preservado';
-            row.append(actions); list.append(row);
+            row.append(actionsCell); list.append(row);
         });
     }
 
@@ -3006,7 +3107,7 @@ async function setupAppointmentsPage() {
         const context = await apiRequest('/consultas/contexto');
         specialties = context.especialidades;
         locations = Array.isArray(context.locais) ? context.locais : [];
-        document.getElementById('agenda-timezone').textContent = context.timezone;
+        startVitalisSharedClock('agenda-timezone', context.timezone);
         if (practice) {
             appointmentLocalWrap.hidden = false; appointmentLocal.required = true;
             filterLocalWrap.hidden = false;
@@ -4081,5 +4182,92 @@ async function setupGestaoEspecialidadesPage() {
         await loadData();
     } catch (error) {
         showMessage(listStatus, error.message);
+    }
+}
+
+
+/* Vitalis - relogio compartilhado */
+
+function startVitalisSharedClock(id, timeZone) {
+    const element = document.getElementById(id);
+    if (!element) return;
+
+    const container = element.closest('.vitalis-timezone-note');
+    if (!container) return;
+
+    const timers = startVitalisSharedClock.timers
+        ||= new WeakMap();
+
+    clearInterval(timers.get(element));
+    timers.delete(element);
+
+    container.querySelectorAll(
+        '.vitalis-shared-clock-detail'
+    ).forEach(node => node.remove());
+
+    container.classList.add('vitalis-shared-clock');
+    element.classList.add('vitalis-shared-clock-time');
+
+    const dateLine = document.createElement('small');
+    const zoneLine = document.createElement('small');
+
+    dateLine.className = 'vitalis-shared-clock-detail';
+    zoneLine.className = 'vitalis-shared-clock-detail';
+
+    element.after(dateLine, zoneLine);
+
+    try {
+        if (!timeZone) throw new Error('Fuso ausente');
+
+        const timeFormat = new Intl.DateTimeFormat('pt-BR', {
+            timeZone,
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+            hourCycle: 'h23'
+        });
+
+        const dateFormat = new Intl.DateTimeFormat('pt-BR', {
+            timeZone,
+            weekday: 'long',
+            day: 'numeric',
+            month: 'long'
+        });
+
+        const zoneFormat = new Intl.DateTimeFormat('pt-BR', {
+            timeZone,
+            timeZoneName: 'long'
+        });
+
+        const offsetFormat = new Intl.DateTimeFormat('pt-BR', {
+            timeZone,
+            timeZoneName: 'longOffset'
+        });
+
+        function renderClock() {
+            const now = new Date();
+
+            element.textContent = timeFormat.format(now);
+            dateLine.textContent = dateFormat.format(now);
+
+            const zone = zoneFormat.formatToParts(now)
+                .find(p => p.type === 'timeZoneName')?.value;
+
+            const offset = offsetFormat.formatToParts(now)
+                .find(p => p.type === 'timeZoneName')?.value;
+
+            zoneLine.textContent = [zone, offset]
+                .filter(Boolean).join(' · ');
+        }
+
+        renderClock();
+
+        timers.set(
+            element,
+            window.setInterval(renderClock, 1000)
+        );
+
+    } catch {
+        element.textContent = 'Fuso indisponível';
     }
 }

@@ -233,6 +233,7 @@ test('interface do consultório é responsiva e não anuncia catálogo fictício
     const practice = readFileSync(path.join(root, 'consultorio.html'), 'utf8');
     const start = readFileSync(path.join(root, 'vitalis-profissional.html'), 'utf8');
     const css = readFileSync(path.join(root, 'css', 'dashboard.css'), 'utf8');
+    const main = readFileSync(path.join(root, 'js', 'main.js'), 'utf8');
     assert.match(practice, /viewport/);
     assert.match(practice, /href="pacientes\.html"/);
     assert.match(practice, /href="agenda\.html"/);
@@ -241,4 +242,8 @@ test('interface do consultório é responsiva e não anuncia catálogo fictício
     assert.match(start, /O consultório nasce privado/);
     assert.doesNotMatch(practice, /médicos disponíveis|catálogo disponível|buscar médicos/i);
     assert.match(css, /@media \(max-width: 575\.98px\)[\s\S]*vitalis-practice-shortcuts/);
+    assert.match(practice, /id="location-cep-search"/);
+    assert.match(main, /mergePracticeCepAddress/);
+    assert.match(main, /window\.VitalisConfirm\.ask\([\s\S]*Locais com consultas ou disponibilidade serão preservados e desativados/);
+    assert.match(main, /apiRequest\(`\/consultorio\/locais\/\$\{location\.id\}`,[\s\S]*method: 'DELETE'/);
 });
