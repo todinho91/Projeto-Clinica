@@ -232,9 +232,8 @@ test('MySQL 8 valida fluxo completo, concorrência, rollback e isolamento de con
         await controllers.availability.replaceWeeklyAvailability({
             ...ownerRequest,
             params: { professionalId: String(ownerProfile.profissional_id) },
-            body: { intervalos: Array.from({ length: 7 }, (_, day) => ({
-                dia_semana: day, tipo: 'atendimento', inicio: '08:00', fim: '18:00',
-                consultorio_local_id: locationA.body.id
+            body: { consultorio_local_id: locationA.body.id, intervalos: Array.from({ length: 7 }, (_, day) => ({
+                dia_semana: day, tipo: 'atendimento', inicio: '08:00', fim: '18:00'
             })) }
         }, availability);
         assert.equal(availability.statusCode, 200);
