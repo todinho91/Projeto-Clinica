@@ -221,12 +221,20 @@ test('MySQL 8 valida fluxo completo, concorrência, rollback e isolamento de con
         `, [clinicA, ownerProfile.profissional_id, specialty.body.id]);
         assert.equal(Number(specialtyLink.total), 1);
 
+        const locationA = response();
+        await controllers.practice.createLocation({
+            ...ownerRequest,
+            body: { nome: 'Unidade A', endereco_linha: 'Rua A, 1', cidade: 'São Paulo', uf: 'SP' }
+        }, locationA);
+        assert.equal(locationA.statusCode, 201);
+
         const availability = response();
         await controllers.availability.replaceWeeklyAvailability({
             ...ownerRequest,
             params: { professionalId: String(ownerProfile.profissional_id) },
             body: { intervalos: Array.from({ length: 7 }, (_, day) => ({
-                dia_semana: day, tipo: 'atendimento', inicio: '08:00', fim: '18:00'
+                dia_semana: day, tipo: 'atendimento', inicio: '08:00', fim: '18:00',
+                consultorio_local_id: locationA.body.id
             })) }
         }, availability);
         assert.equal(availability.statusCode, 200);
@@ -450,12 +458,6 @@ test('MySQL 8 valida fluxo completo, concorrência, rollback e isolamento de con
         `, [clinicA, activeSecretary.vinculo_id]);
         assert.equal(Number(delegationAudit.total), 1);
 
-        const locationA = response();
-        await controllers.practice.createLocation({
-            userId: ownerA, tenant: { clinicId: clinicA, role: 'profissional' },
-            body: { nome: 'Unidade A', endereco_linha: 'Rua A, 1', cidade: 'São Paulo', uf: 'SP' }
-        }, locationA);
-        assert.equal(locationA.statusCode, 201);
         const updateLocation = response();
         await controllers.practice.updateLocation({
             userId: ownerA, tenant: { clinicId: clinicA, role: 'profissional' },
