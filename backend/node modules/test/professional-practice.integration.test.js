@@ -259,6 +259,7 @@ test('MySQL 8 valida fluxo completo, concorrência, rollback e isolamento de con
                 paciente_id: patient.body.id,
                 profissional_id: Number(ownerProfile.profissional_id),
                 especialidade_id: specialty.body.id,
+                consultorio_local_id: locationA.body.id,
                 inicio_local: `${localDate}T10:00`, duracao_minutos: 30
             }
         }, appointment);
