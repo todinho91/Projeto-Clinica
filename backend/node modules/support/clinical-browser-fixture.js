@@ -8,7 +8,7 @@ const clinicalPage='/prontuario-experimental.html';
 const CSP="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; form-action 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
 function mountStatic(app){
     // Whitelist only the files required for the clinical screen, never expose the repo or uploads.
-    for(const file of ['prontuario-experimental.html','dashboard-secretaria.html','css/dashboard.css','css/prontuario-experimental.css','css/style.css','js/prontuario-experimental.js','js/vitalis-client.js','js/main.js']){
+    for(const file of ['prontuario-experimental.html','dashboard-secretaria.html','calendario.html','css/dashboard.css','css/prontuario-experimental.css','css/style.css','js/prontuario-experimental.js','js/vitalis-client.js','js/main.js']){
         app.get('/'+file,(req,res)=>{
             res.set({'Content-Security-Policy':CSP,'X-Frame-Options':'DENY','X-Content-Type-Options':'nosniff',
                 'Cache-Control':'no-store, private, max-age=0','Referrer-Policy':'no-referrer'});
@@ -35,8 +35,9 @@ async function runBrowser({setup,doctor,secretary,clinicA,clinicB,clinicOwn,ap,a
         assert.equal(selected.status(),200,'seleção de clínica sintética');
         return {identity,clinic:await selected.json()};
     }
-    async function openSession(c,session){
+    async function openSession(c,session,pagePath=clinicalPage){
         const p=await c.newPage();
+        if(pagePath==='/calendario.html')await p.addInitScript(api=>{window.VITALIS_API_URL=api;},origin+'/api');
         await p.goto(origin+'/__browser-bootstrap');
         await p.evaluate(({identity,clinic})=>{
             sessionStorage.setItem('vitalis.identityToken',identity.token);
@@ -45,7 +46,7 @@ async function runBrowser({setup,doctor,secretary,clinicA,clinicB,clinicOwn,ap,a
             sessionStorage.setItem('vitalis.user',JSON.stringify(identity.usuario));
             sessionStorage.setItem('vitalis.clinics',JSON.stringify(identity.clinicas));
         },session);
-        const response=await p.goto(origin+clinicalPage);
+        const response=await p.goto(origin+pagePath);
         assert.equal(response.headers()['x-frame-options'],'DENY');
         assert.match(response.headers()['content-security-policy'],/frame-ancestors 'none'/);
         assert.match(response.headers()['cache-control'],/no-store/);
@@ -110,6 +111,150 @@ async function runBrowser({setup,doctor,secretary,clinicA,clinicB,clinicOwn,ap,a
             assert.match(new URL(secretaryPracticePage.url()).pathname,/dashboard-secretaria\.html$/);
         assert.equal(await secretaryPracticePage.locator('#workspace').isVisible(),false);
         await ownerContext.close();
+        // Real HTTP API + MySQL, no intercepted agenda responses. Only the existing guarded CI fixture.
+        const agendaContext=await context({width:1366,height:768});
+        const agendaSession=await login(agendaContext,'medico-a@example.test',clinicOwn);
+        const agendaAuth={Authorization:'Bearer '+agendaSession.clinic.token};
+        const contextResponse=await agendaContext.request.get(origin+'/api/consultas/calendario/contexto',{headers:agendaAuth});
+        assert.equal(contextResponse.status(),200);
+        const calendarContext=await contextResponse.json();
+        const day=calendarContext.today;
+        const [[ownRef]]=await setup.execute('SELECT paciente_id,profissional_id FROM consultas WHERE id=? AND clinica_id=?',[apOwn,clinicOwn]);
+        const [[externalRef]]=await setup.execute('SELECT paciente_id,profissional_id FROM consultas WHERE id=? AND clinica_id=?',[apB,clinicB]);
+        const [[oldZone]]=await setup.execute('SELECT timezone FROM clinicas WHERE id=?',[clinicB]);
+        const inserted=[];
+        const firstTime=new Date(day+'T12:00:00Z').getTime();
+        const mysqlTime=value=>new Date(value).toISOString().slice(0,19).replace('T',' ');
+        async function agendaAppointment(clinic,ref,minute){
+            const start=firstTime+minute*60000;
+            const [row]=await setup.execute("INSERT INTO consultas (clinica_id,paciente_id,profissional_id,inicio_em,fim_em,status,criado_por_usuario_id) VALUES (?,?,?,?,?,'agendada',?)",
+                [clinic,ref.paciente_id,ref.profissional_id,mysqlTime(start),mysqlTime(start+10*60000),doctor]);
+            inserted.push([clinic,Number(row.insertId)]);
+        }
+        try{
+            await setup.execute("UPDATE clinicas SET timezone='America/Manaus' WHERE id=?",[clinicB]);
+            for(let index=0;index<51;index++)await agendaAppointment(clinicOwn,ownRef,index*10);
+            await agendaAppointment(clinicB,externalRef,540);
+            const secondPage=await agendaContext.request.get(origin+'/api/consultas/agenda-pessoal?data_inicio='+day+'&data_fim='+day+'&pagina=2&limite=50',{headers:agendaAuth});
+            assert.equal(secondPage.status(),200);
+            const result=await secondPage.json();
+            assert.equal(result.consultas.length,2,'API real retorna página seguinte');
+            const foreign=result.consultas.find(item=>item.clinica_id===clinicB);
+            assert.ok(foreign,'compromisso externo autorizado');
+            assert.notEqual(foreign.inicio_local,foreign.inicio_agenda_local,'fusos distintos na API real');
+            const agendaPage=await openSession(agendaContext,agendaSession,'/calendario.html');
+            await agendaPage.locator('#calendar-personal-toggle').waitFor({state:'visible'});
+            await agendaPage.locator('#calendar-personal-toggle').click();
+            await agendaPage.waitForFunction(()=>document.querySelector('#calendar-status')?.textContent.includes('52 compromisso(s)'),null,{timeout:20000});
+            assert.equal(await agendaPage.locator('#calendar-grid .vitalis-calendar-event').count(),52);
+            const busyText='Indisponível · '+foreign.inicio_agenda_local.slice(11,16)+'–'+foreign.fim_agenda_local.slice(11,16);
+            await agendaPage.getByText(busyText,{exact:true}).waitFor({timeout:10000});
+            assert.equal(await agendaPage.locator('#calendar-grid [data-consulta-id="'+foreign.id+'"]').count(),0);
+            assert.doesNotMatch(await agendaPage.locator('#calendar-grid').textContent(),/Horizonte Fictícia|undefined/);
+            await agendaPage.close();
+        }finally{
+            for(const [clinic,id] of inserted)await setup.execute('DELETE FROM consultas WHERE clinica_id=? AND id=?',[clinic,id]);
+            await setup.execute('UPDATE clinicas SET timezone=? WHERE id=?',[oldZone.timezone,clinicB]);
+            await agendaContext.close();
+        }
+        // Regression: the clinic-local date differs from the active calendar date.
+        // 03:30 UTC is 23:30 on the previous day in Manaus and 00:30 in Sao Paulo.
+        const [[oldActiveZone]]=await setup.execute('SELECT timezone FROM clinicas WHERE id=?',[clinicOwn]);
+        const [[oldForeignZone]]=await setup.execute('SELECT timezone FROM clinicas WHERE id=?',[clinicB]);
+        const crossingRows=[];
+        const crossingContext=await context({width:1366,height:768});
+        try{
+            await setup.execute("UPDATE clinicas SET timezone='America/Sao_Paulo' WHERE id=?",[clinicOwn]);
+            await setup.execute("UPDATE clinicas SET timezone='America/Manaus' WHERE id=?",[clinicB]);
+            const crossingSession=await login(crossingContext,'medico-a@example.test',clinicOwn);
+            const crossingAuth={Authorization:'Bearer '+crossingSession.clinic.token};
+            const calendarResponse=await crossingContext.request.get(origin+'/api/consultas/calendario/contexto',{headers:crossingAuth});
+            assert.equal(calendarResponse.status(),200);
+            const calendarData=await calendarResponse.json();
+            assert.equal(calendarData.timezone,'America/Sao_Paulo');
+            const activeDay=calendarData.today;
+            const priorDate=new Date(activeDay+'T00:00:00Z');
+            priorDate.setUTCDate(priorDate.getUTCDate()-1);
+            const previousDay=priorDate.toISOString().slice(0,10);
+            const crossStart=new Date(activeDay+'T03:30:00Z');
+            const crossEnd=new Date(activeDay+'T03:40:00Z');
+            const toMysqlUtc=value=>value.toISOString().slice(0,19).replace('T',' ');
+            const [[foreignRef]]=await setup.execute(
+                'SELECT paciente_id,profissional_id FROM consultas WHERE id=? AND clinica_id=?',[apB,clinicB]
+            );
+            const [crossInsert]=await setup.execute(
+                "INSERT INTO consultas (clinica_id,paciente_id,profissional_id,inicio_em,fim_em,status,criado_por_usuario_id) VALUES (?,?,?,?,?,'agendada',?)",
+                [clinicB,foreignRef.paciente_id,foreignRef.profissional_id,toMysqlUtc(crossStart),toMysqlUtc(crossEnd),doctor]
+            );
+            const crossId=Number(crossInsert.insertId);
+            crossingRows.push([clinicB,crossId]);
+            const queryDay=async date=>crossingContext.request.get(origin+'/api/consultas/agenda-pessoal?'+new URLSearchParams({
+                data_inicio:date,data_fim:date,pagina:'1',limite:'50'
+            }),{headers:crossingAuth});
+            const activeDayResponse=await queryDay(activeDay);
+            assert.equal(activeDayResponse.status(),200);
+            const activeDayData=await activeDayResponse.json();
+            const crossingMatches=activeDayData.consultas.filter(item=>item.clinica_id===clinicB&&item.id===crossId);
+            assert.equal(crossingMatches.length,1,'compromisso retorna uma vez no dia civil do contexto ativo');
+            const crossing=crossingMatches[0];
+            assert.equal(crossing.inicio_local.slice(0,10),previousDay,'fuso do atendimento aponta para o dia anterior');
+            assert.equal(crossing.inicio_local.slice(11,16),'23:30');
+            assert.equal(crossing.inicio_agenda_local.slice(0,10),activeDay,'fuso ativo aponta para o dia selecionado');
+            assert.equal(crossing.inicio_agenda_local.slice(11,16),'00:30');
+            assert.equal(crossing.fim_agenda_local,activeDay+'T00:40');
+            const previousDayResponse=await queryDay(previousDay);
+            assert.equal(previousDayResponse.status(),200);
+            const previousDayData=await previousDayResponse.json();
+            assert.equal(previousDayData.consultas.some(item=>item.clinica_id===clinicB&&item.id===crossId),false,
+                'a mesma consulta não aparece também no dia anterior do calendário ativo');
+
+            const crossingPage=await openSession(crossingContext,crossingSession,'/calendario.html');
+            await crossingPage.locator('#calendar-personal-toggle').waitFor({state:'visible'});
+            await crossingPage.locator('#calendar-personal-toggle').click();
+            await crossingPage.waitForFunction(
+                ()=>document.querySelector('#calendar-status')?.textContent.includes('1 compromisso(s)'),null,{timeout:20000}
+            );
+            await crossingPage.locator('[data-calendar-view="day"]').click();
+            await crossingPage.waitForFunction(
+                ()=>document.querySelector('#calendar-status')?.textContent.includes('1 compromisso(s)'),null,{timeout:20000}
+            );
+            const crossingLabel='Indisponível · 00:30–00:40';
+            assert.equal(await crossingPage.getByText(crossingLabel,{exact:true}).count(),1,
+                'o horário externo aparece uma vez no dia convertido');
+            assert.equal(await crossingPage.locator('#calendar-grid .vitalis-calendar-event').count(),1);
+            const activeDayCell=crossingPage.locator('.vitalis-calendar-day').filter({
+                has:crossingPage.locator('.vitalis-calendar-day-select[data-calendar-date="'+activeDay+'"]')
+            });
+            assert.equal(await activeDayCell.locator('.vitalis-calendar-event').count(),1);
+            await crossingPage.locator('#calendar-previous').click();
+            await crossingPage.waitForFunction(
+                ()=>document.querySelector('#calendar-status')?.textContent.includes('0 compromisso(s)'),null,{timeout:20000}
+            );
+            assert.equal(await crossingPage.getByText(crossingLabel,{exact:true}).count(),0);
+            await crossingPage.locator('#calendar-next').click();
+            await crossingPage.waitForFunction(
+                ()=>document.querySelector('#calendar-status')?.textContent.includes('1 compromisso(s)'),null,{timeout:20000}
+            );
+            assert.equal(await crossingPage.getByText(crossingLabel,{exact:true}).count(),1);
+            assert.equal(await crossingPage.locator('#calendar-grid [data-consulta-id="'+crossId+'"]').count(),0,
+                'ID do compromisso externo não é renderizado');
+            const rendered=await crossingPage.locator('#calendar-grid').textContent();
+            for(const value of [crossing.paciente_nome,crossing.contexto_nome,crossing.especialidade_nome,crossing.local_nome]){
+                if(value)assert.equal(rendered.includes(value),false,'dados do contexto externo não aparecem na interface');
+            }
+            await crossingPage.close();
+        }finally{
+            try{
+                for(const [clinic,id] of crossingRows)await setup.execute('DELETE FROM consultas WHERE clinica_id=? AND id=?',[clinic,id]);
+            }finally{
+                try{
+                    await setup.execute('UPDATE clinicas SET timezone=? WHERE id=?',[oldActiveZone.timezone,clinicOwn]);
+                    await setup.execute('UPDATE clinicas SET timezone=? WHERE id=?',[oldForeignZone.timezone,clinicB]);
+                }finally{
+                    await crossingContext.close();
+                }
+            }
+        }
         for(const [label,viewport,clinic,appointment,foreign] of [
             ['desktop',{width:1366,height:768},clinicA,ap,apB],
             ['mobile',{width:360,height:800},clinicB,apB,ap]
