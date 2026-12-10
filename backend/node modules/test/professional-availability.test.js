@@ -119,6 +119,15 @@ test('conversão respeita fuso da clínica e recusa horário DST inexistente ou 
     const saoPaulo = zonedLocalToUtc('2032-01-15T09:30', 'America/Sao_Paulo');
     assert.equal(saoPaulo.toISOString(), '2032-01-15T12:30:00.000Z');
     assert.equal(utcToLocal(saoPaulo, 'America/Sao_Paulo'), '2032-01-15T09:30');
+    const manaus = zonedLocalToUtc('2032-01-15T09:30', 'America/Manaus');
+    assert.equal(manaus.toISOString(), '2032-01-15T13:30:00.000Z');
+    assert.equal(utcToLocal(manaus, 'America/Manaus'), '2032-01-15T09:30');
+    const rioBranco = zonedLocalToUtc('2032-01-15T09:30', 'America/Rio_Branco');
+    assert.equal(rioBranco.toISOString(), '2032-01-15T14:30:00.000Z');
+    assert.equal(utcToLocal(rioBranco, 'America/Rio_Branco'), '2032-01-15T09:30');
+    const noronha = zonedLocalToUtc('2032-01-15T09:30', 'America/Noronha');
+    assert.equal(noronha.toISOString(), '2032-01-15T11:30:00.000Z');
+    assert.equal(utcToLocal(noronha, 'America/Noronha'), '2032-01-15T09:30');
     assert.equal(zonedLocalToUtc('2032-03-14T02:30', 'America/New_York'), null);
     assert.equal(zonedLocalToUtc('2032-11-07T01:30', 'America/New_York'), null);
     assert.equal(zonedLocalToUtc('2032-02-31T10:00', 'America/Sao_Paulo'), null);

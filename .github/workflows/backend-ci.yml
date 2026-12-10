@@ -124,6 +124,9 @@ jobs:
           - suite: professional-management
             database: vitalis_profissionais_record_ci_test
             flag: PROFESSIONAL_INTEGRATION_TEST
+          - suite: professional-practice
+            database: vitalis_consultorios_local_test
+            flag: PRACTICE_INTEGRATION_TEST
     services:
       mysql:
         image: mysql:8.0
@@ -156,7 +159,7 @@ jobs:
       - run: npm ci
       - name: Confirm fresh CI schema before legacy suite
         run: |
-          node -e 'const m=require("mysql2/promise"); (async()=>{const c=await m.createConnection({host:"127.0.0.1",user:process.env.TEST_DB_USER,password:process.env.TEST_DB_PASSWORD,database:process.env.TEST_DB_DATABASE}); try{const [[r]]=await c.query("SELECT DATABASE() AS db, (SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()) AS total"); if(!["vitalis_agendamento_record_ci_test","vitalis_profissionais_record_ci_test"].includes(r.db)||Number(r.total)!==0)throw Error("Nonempty or unauthorized CI schema");}finally{await c.end();}})().catch(()=>process.exit(1))'
+          node -e 'const m=require("mysql2/promise"); (async()=>{const c=await m.createConnection({host:"127.0.0.1",user:process.env.TEST_DB_USER,password:process.env.TEST_DB_PASSWORD,database:process.env.TEST_DB_DATABASE}); try{const [[r]]=await c.query("SELECT DATABASE() AS db, (SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()) AS total"); if(!["vitalis_agendamento_record_ci_test","vitalis_profissionais_record_ci_test","vitalis_consultorios_local_test"].includes(r.db)||Number(r.total)!==0)throw Error("Nonempty or unauthorized CI schema");}finally{await c.end();}})().catch(()=>process.exit(1))'
       - name: Run dedicated regression
         run: env "${{ matrix.flag }}=1" node --test "test/${{ matrix.suite }}.integration.test.js"
 

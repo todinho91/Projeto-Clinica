@@ -484,6 +484,116 @@ test('MySQL 8 valida fluxo completo, concorrência, rollback e isolamento de con
             params: { id: locationA.body.id }, body: { status: 'inativo' }
         }, crossTenant);
         assert.equal(crossTenant.statusCode, 404);
+
+        const crossTenantDelete = response();
+        await controllers.practice.deleteLocation({
+            userId: ownerB, tenant: { clinicId: clinicB, role: 'profissional' },
+            params: { id: String(locationA.body.id) }
+        }, crossTenantDelete);
+        assert.equal(crossTenantDelete.statusCode, 404);
+
+        const emptyLocation = response();
+        await controllers.practice.createLocation({
+            ...ownerRequest, body: {
+                nome: 'Unidade Sintética Sem Dependências', endereco_linha: 'Rua de Teste, 3',
+                cidade: 'São Paulo', uf: 'SP'
+            }
+        }, emptyLocation);
+        assert.equal(emptyLocation.statusCode, 201);
+        const emptyDelete = response();
+        await controllers.practice.deleteLocation({
+            ...ownerRequest, params: { id: String(emptyLocation.body.id) }
+        }, emptyDelete);
+        assert.equal(emptyDelete.statusCode, 200);
+        assert.equal(emptyDelete.body.deleted, true);
+        const [[emptyRemoved]] = await setup.execute(
+            'SELECT COUNT(*) AS total FROM consultorio_locais WHERE clinica_id = ? AND id = ?',
+            [clinicA, emptyLocation.body.id]
+        );
+        assert.equal(Number(emptyRemoved.total), 0);
+        const [[deleteAudit]] = await setup.execute(`
+            SELECT COUNT(*) AS total FROM auditoria
+            WHERE clinica_id = ? AND entidade_tipo = 'consultorio_local'
+              AND entidade_id = ? AND acao = 'local_atendimento_excluido'
+        `, [clinicA, emptyLocation.body.id]);
+        assert.equal(Number(deleteAudit.total), 1);
+
+        const historicalLocation = response();
+        await controllers.practice.createLocation({
+            ...ownerRequest, body: {
+                nome: 'Unidade Sintética Histórica', endereco_linha: 'Rua de Teste, 4',
+                cidade: 'São Paulo', uf: 'SP'
+            }
+        }, historicalLocation);
+        assert.equal(historicalLocation.statusCode, 201);
+        await setup.execute(`
+            INSERT INTO disponibilidades_profissional (
+                clinica_id, profissional_id, consultorio_local_id,
+                dia_semana, tipo, inicio_local, fim_local, status
+            ) VALUES (?, ?, ?, 1, 'atendimento', '09:00', '12:00', 'ativo')
+        `, [clinicA, ownerProfile.profissional_id, historicalLocation.body.id]);
+        const historicalStart = new Date(Date.now() - 2 * 86400000);
+        const historicalEnd = new Date(historicalStart.getTime() + 30 * 60000);
+        const sqlTime = (value) => value.toISOString().slice(0, 19).replace('T', ' ');
+        const [historicalAppointment] = await setup.execute(`
+            INSERT INTO consultas (
+                clinica_id, paciente_id, profissional_id, consultorio_local_id,
+                inicio_em, fim_em, status, criado_por_usuario_id
+            ) VALUES (?, ?, ?, ?, ?, ?, 'realizada', ?)
+        `, [clinicA, patient.body.id, ownerProfile.profissional_id, historicalLocation.body.id,
+            sqlTime(historicalStart), sqlTime(historicalEnd), ownerA]);
+        const keepHistorical = response();
+        await controllers.practice.deleteLocation({
+            ...ownerRequest, params: { id: String(historicalLocation.body.id) }
+        }, keepHistorical);
+        assert.equal(keepHistorical.statusCode, 200);
+        assert.equal(keepHistorical.body.deleted, false);
+        assert.equal(keepHistorical.body.status, 'inativo');
+        const [[preservedHistorical]] = await setup.execute(`
+            SELECT loc.status, c.status AS consulta_status
+            FROM consultorio_locais loc
+            JOIN consultas c ON c.clinica_id = loc.clinica_id
+              AND c.consultorio_local_id = loc.id
+            WHERE loc.clinica_id = ? AND loc.id = ? AND c.id = ?
+        `, [clinicA, historicalLocation.body.id, historicalAppointment.insertId]);
+        assert.deepEqual(preservedHistorical, { status: 'inativo', consulta_status: 'realizada' });
+        const [[preservedAvailability]] = await setup.execute(`
+            SELECT status FROM disponibilidades_profissional
+            WHERE clinica_id = ? AND profissional_id = ? AND consultorio_local_id = ?
+        `, [clinicA, ownerProfile.profissional_id, historicalLocation.body.id]);
+        assert.equal(preservedAvailability.status, 'inativo');
+
+        const futureLocation = response();
+        await controllers.practice.createLocation({
+            ...ownerRequest, body: {
+                nome: 'Unidade Sintética Futura', endereco_linha: 'Rua de Teste, 5',
+                cidade: 'São Paulo', uf: 'SP'
+            }
+        }, futureLocation);
+        assert.equal(futureLocation.statusCode, 201);
+        const futureStart = new Date(Date.now() + 3 * 86400000);
+        const futureEnd = new Date(futureStart.getTime() + 30 * 60000);
+        const [futureAppointment] = await setup.execute(`
+            INSERT INTO consultas (
+                clinica_id, paciente_id, profissional_id, consultorio_local_id,
+                inicio_em, fim_em, status, criado_por_usuario_id
+            ) VALUES (?, ?, ?, ?, ?, ?, 'agendada', ?)
+        `, [clinicA, patient.body.id, ownerProfile.profissional_id, futureLocation.body.id,
+            sqlTime(futureStart), sqlTime(futureEnd), ownerA]);
+        const refuseFutureDelete = response();
+        await controllers.practice.deleteLocation({
+            ...ownerRequest, params: { id: String(futureLocation.body.id) }
+        }, refuseFutureDelete);
+        assert.equal(refuseFutureDelete.statusCode, 409);
+        const [[futurePreserved]] = await setup.execute(`
+            SELECT loc.status, c.status AS consulta_status
+            FROM consultorio_locais loc
+            JOIN consultas c ON c.clinica_id = loc.clinica_id
+              AND c.consultorio_local_id = loc.id
+            WHERE loc.clinica_id = ? AND loc.id = ? AND c.id = ?
+        `, [clinicA, futureLocation.body.id, futureAppointment.insertId]);
+        assert.deepEqual(futurePreserved, { status: 'ativo', consulta_status: 'agendada' });
+
         const [[preserved]] = await setup.execute(`
             SELECT status FROM consultorio_locais WHERE clinica_id = ? AND id = ?
         `, [clinicA, locationA.body.id]);

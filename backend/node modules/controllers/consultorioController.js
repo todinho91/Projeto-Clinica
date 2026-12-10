@@ -385,6 +385,101 @@ exports.updateLocation = async (req, res) => {
     } finally { connection?.release(); }
 };
 
+exports.deleteLocation = async (req, res) => {
+    const locationId = positiveId(req.params.id);
+    if (!locationId) return res.status(400).json({ error: 'Identificador do local inválido.' });
+    const clinicId = req.tenant.clinicId;
+    let connection;
+    try {
+        connection = await pool.getConnection();
+        await connection.beginTransaction();
+        const owner = await ownerContext(connection, clinicId, req.userId, true);
+        if (!owner) {
+            await connection.rollback();
+            return res.status(403).json({ error: 'Acesso restrito ao titular do consultório.' });
+        }
+
+        // Serialize with reservations across every context of this verified professional.
+        await acquireProfessionalAgendaMutex(connection, clinicId, Number(owner.profissional_id), owner);
+        const [locations] = await connection.execute(`
+            SELECT id, nome, status FROM consultorio_locais
+            WHERE clinica_id = ? AND id = ? LIMIT 1 FOR UPDATE
+        `, [clinicId, locationId]);
+        if (!locations[0]) {
+            await connection.rollback();
+            return res.status(404).json({ error: 'Local não encontrado no consultório ativo.' });
+        }
+
+        const dependencies = [];
+        for (const [sql, params] of [
+            ['SELECT id FROM consultas WHERE clinica_id = ? AND consultorio_local_id = ? LIMIT 1 FOR UPDATE', [clinicId, locationId]],
+            ['SELECT id FROM disponibilidades_profissional WHERE clinica_id = ? AND consultorio_local_id = ? LIMIT 1 FOR UPDATE', [clinicId, locationId]],
+            ['SELECT id FROM consultas_historico WHERE clinica_id = ? AND local_anterior_id = ? LIMIT 1 FOR UPDATE', [clinicId, locationId]],
+            ['SELECT id FROM consultas_historico WHERE clinica_id = ? AND local_novo_id = ? LIMIT 1 FOR UPDATE', [clinicId, locationId]]
+        ]) {
+            const [rows] = await connection.execute(sql, params);
+            if (rows.length) dependencies.push(true);
+        }
+
+        if (dependencies.length) {
+            const [future] = await connection.execute(`
+                SELECT id FROM consultas
+                WHERE clinica_id = ? AND consultorio_local_id = ?
+                  AND status IN ('agendada', 'confirmada') AND fim_em > UTC_TIMESTAMP(6)
+                LIMIT 1 FOR UPDATE
+            `, [clinicId, locationId]);
+            if (future.length) {
+                await connection.rollback();
+                return res.status(409).json({
+                    error: 'Este local possui consultas futuras. Reagende ou cancele-as antes de desativar.'
+                });
+            }
+
+            const [scheduleUpdate] = await connection.execute(`
+                UPDATE disponibilidades_profissional SET status = 'inativo'
+                WHERE clinica_id = ? AND consultorio_local_id = ? AND status = 'ativo'
+            `, [clinicId, locationId]);
+            await connection.execute(`
+                UPDATE consultorio_locais SET status = 'inativo'
+                WHERE clinica_id = ? AND id = ? AND status <> 'inativo'
+            `, [clinicId, locationId]);
+            await connection.execute(`
+                INSERT INTO auditoria (clinica_id, usuario_id, acao, entidade_tipo, entidade_id, metadados)
+                VALUES (?, ?, 'local_atendimento_exclusao_convertida_em_desativacao', 'consultorio_local', ?, ?)
+            `, [clinicId, req.userId, locationId, JSON.stringify({
+                nome: locations[0].nome,
+                motivo: 'dependencias_historicas',
+                disponibilidades_inativadas: Number(scheduleUpdate.affectedRows || 0)
+            })]);
+            await connection.commit();
+            return res.status(200).json({
+                deleted: false, status: 'inativo',
+                message: 'O local foi preservado e desativado para manter consultas e histórico.'
+            });
+        }
+
+        await connection.execute(`
+            INSERT INTO auditoria (clinica_id, usuario_id, acao, entidade_tipo, entidade_id, metadados)
+            VALUES (?, ?, 'local_atendimento_excluido', 'consultorio_local', ?, ?)
+        `, [clinicId, req.userId, locationId, JSON.stringify({ nome: locations[0].nome })]);
+        await connection.execute(
+            'DELETE FROM consultorio_locais WHERE clinica_id = ? AND id = ?',
+            [clinicId, locationId]
+        );
+        await connection.commit();
+        return res.status(200).json({ deleted: true, message: 'Local de atendimento excluído.' });
+    } catch (error) {
+        if (connection) await connection.rollback().catch(() => {});
+        if (error.code === 'ER_ROW_IS_REFERENCED_2') {
+            return res.status(409).json({
+                error: 'O local recebeu novos vínculos durante a operação e foi preservado. Atualize a lista e tente novamente.'
+            });
+        }
+        logFailure('location_delete', error);
+        return res.status(500).json({ error: 'Erro ao excluir local de atendimento.' });
+    } finally { connection?.release(); }
+};
+
 exports.updateLocationStatus = async (req, res) => {
     const locationId = positiveId(req.params.id);
     const status = req.body?.status;

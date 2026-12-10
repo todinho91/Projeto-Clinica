@@ -212,20 +212,124 @@ test('titular edita local sob bloqueio transacional, mantém status e audita sem
         && params[0] === 20 && params[2] === 41));
 });
 
-test('rota de edição de local mantém autorização profissional com verificação do titular no backend', () => {
+test('titular exclui local sem dependências com auditoria na mesma transação', async (t) => {
+    const executions = [];
+    const conn = connection(async (sql, params) => {
+        executions.push({ sql, params });
+        if (/FROM consultorios_profissionais cp/.test(sql)) return [[{
+            clinica_id: 20, titular_usuario_id: 7, status: 'ativo', clinica_status: 'ativa',
+            vinculo_status: 'ativo', papel: 'profissional', usuario_status: 'ativo',
+            profissional_status: 'ativo', profissional_id: 30, usuario_id: 7
+        }]];
+        if (/SELECT status_verificacao FROM identidades_profissionais/.test(sql)) return [[{ status_verificacao: 'verificada' }]];
+        if (/FROM consultorio_locais/.test(sql)) return [[{ id: 41, nome: 'Unidade sem histórico', status: 'ativo' }]];
+        if (/FROM consultas|FROM disponibilidades_profissional|FROM consultas_historico/.test(sql)) return [[]];
+        return [{ affectedRows: 1 }];
+    });
+    const commit = t.mock.method(conn, 'commit');
+    const rollback = t.mock.method(conn, 'rollback');
+    t.mock.method(pool, 'getConnection', async () => conn);
+    const res = response();
+    await controller.deleteLocation({
+        userId: 7, tenant: { clinicId: 20, role: 'profissional' }, params: { id: '41' }
+    }, res);
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.deleted, true);
+    assert.equal(commit.mock.callCount(), 1);
+    assert.equal(rollback.mock.callCount(), 0);
+    assert.ok(executions.some(({ sql, params }) => /local_atendimento_excluido/.test(sql)
+        && params[0] === 20 && params[2] === 41));
+    const deleteIndex = executions.findIndex(({ sql }) => /^\s*DELETE FROM consultorio_locais/.test(sql));
+    const auditIndex = executions.findIndex(({ sql }) => /local_atendimento_excluido/.test(sql));
+    assert.ok(auditIndex >= 0 && deleteIndex > auditIndex);
+    assert.deepEqual(executions[deleteIndex].params, [20, 41]);
+});
+
+test('titular preserva por desativação local com histórico e bloqueia exclusão com consulta futura', async (t) => {
+    const executions = [];
+    let futureExists = false;
+    const conn = connection(async (sql, params) => {
+        executions.push({ sql, params });
+        if (/FROM consultorios_profissionais cp/.test(sql)) return [[{
+            clinica_id: 20, titular_usuario_id: 7, status: 'ativo', clinica_status: 'ativa',
+            vinculo_status: 'ativo', papel: 'profissional', usuario_status: 'ativo',
+            profissional_status: 'ativo', profissional_id: 30, usuario_id: 7
+        }]];
+        if (/SELECT status_verificacao FROM identidades_profissionais/.test(sql)) return [[{ status_verificacao: 'verificada' }]];
+        if (/FROM consultorio_locais/.test(sql)) return [[{ id: 41, nome: 'Unidade histórica', status: 'ativo' }]];
+        if (/FROM consultas_historico|FROM disponibilidades_profissional/.test(sql)) return [[]];
+        if (/SELECT id FROM consultas/.test(sql) && /status IN/.test(sql)) return [futureExists ? [{ id: 501 }] : []];
+        if (/FROM consultas/.test(sql)) return [[{ id: 501 }]];
+        return [{ affectedRows: 1 }];
+    });
+    const commit = t.mock.method(conn, 'commit');
+    const rollback = t.mock.method(conn, 'rollback');
+    t.mock.method(pool, 'getConnection', async () => conn);
+    const historical = response();
+    await controller.deleteLocation({
+        userId: 7, tenant: { clinicId: 20, role: 'profissional' }, params: { id: '41' }
+    }, historical);
+    assert.equal(historical.statusCode, 200);
+    assert.equal(historical.body.deleted, false);
+    assert.equal(historical.body.status, 'inativo');
+    assert.ok(executions.some(({ sql }) => /UPDATE consultorio_locais SET status = 'inativo'/.test(sql)));
+    assert.ok(executions.some(({ sql }) => /local_atendimento_exclusao_convertida_em_desativacao/.test(sql)));
+    assert.equal(executions.some(({ sql }) => /^\s*DELETE FROM consultorio_locais/.test(sql)), false);
+    assert.equal(commit.mock.callCount(), 1);
+
+    futureExists = true;
+    const future = response();
+    await controller.deleteLocation({
+        userId: 7, tenant: { clinicId: 20, role: 'profissional' }, params: { id: '41' }
+    }, future);
+    assert.equal(future.statusCode, 409);
+    assert.match(future.body.error, /consultas futuras/);
+    assert.equal(executions.some(({ sql }) => /^\s*DELETE FROM consultorio_locais/.test(sql)), false);
+    assert.equal(commit.mock.callCount(), 1);
+    assert.equal(rollback.mock.callCount(), 1);
+});
+
+test('exclusão de local exige titular profissional e permanece isolada por tenant', async (t) => {
+    const executions = [];
+    const conn = connection(async (sql) => {
+        executions.push(sql);
+        if (/FROM consultorios_profissionais cp/.test(sql)) return [[]];
+        return [[]];
+    });
+    const rollback = t.mock.method(conn, 'rollback');
+    t.mock.method(pool, 'getConnection', async () => conn);
+    const res = response();
+    await controller.deleteLocation({
+        userId: 8, tenant: { clinicId: 20, role: 'profissional' }, params: { id: '41' }
+    }, res);
+    assert.equal(res.statusCode, 403);
+    assert.equal(rollback.mock.callCount(), 1);
+    assert.equal(executions.some(sql => /consultorio_locais|DELETE FROM/.test(sql)), false);
+});
+
+test('rotas de edição e exclusão de local mantêm autorização profissional e verificam titularidade no backend', () => {
     const router = require('../routes');
     const layer = router.stack.find((item) => item.route?.path === '/consultorio/locais/:id'
         && item.route.methods.put);
+    const deleteLayer = router.stack.find((item) => item.route?.path === '/consultorio/locais/:id'
+        && item.route.methods.delete);
     assert.ok(layer);
-    let nextCalled = false;
-    layer.route.stack[0].handle({ tenant: { role: 'profissional' } }, response(), () => { nextCalled = true; });
-    assert.equal(nextCalled, true);
-    const denied = response();
-    layer.route.stack[0].handle({ tenant: { role: 'secretaria' } }, denied, () => {});
-    assert.equal(denied.statusCode, 403);
+    assert.ok(deleteLayer);
+    for (const route of [layer, deleteLayer]) {
+        let nextCalled = false;
+        route.route.stack[0].handle({ tenant: { role: 'profissional' } }, response(), () => { nextCalled = true; });
+        assert.equal(nextCalled, true);
+        const denied = response();
+        route.route.stack[0].handle({ tenant: { role: 'secretaria' } }, denied, () => {});
+        assert.equal(denied.statusCode, 403);
+    }
     const source = readFileSync(path.join(__dirname, '..', 'controllers', 'consultorioController.js'), 'utf8');
     const update = source.slice(source.indexOf('exports.updateLocation ='), source.indexOf('exports.updateLocationStatus ='));
     assert.match(update, /ownerContext\(connection, clinicId, req\.userId, true\)/);
+    const deletion = source.slice(source.indexOf('exports.deleteLocation ='), source.indexOf('exports.updateLocationStatus ='));
+    assert.match(deletion, /ownerContext\(connection, clinicId, req\.userId, true\)/);
+    assert.match(deletion, /acquireProfessionalAgendaMutex/);
+    assert.match(deletion, /local_atendimento_excluido/);
 });
 
 test('interface do consultório é responsiva e não anuncia catálogo fictício', () => {
