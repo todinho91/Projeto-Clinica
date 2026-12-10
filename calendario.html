@@ -41,7 +41,7 @@
 
             <section class="vitalis-panel vitalis-calendar-panel" aria-labelledby="calendar-period-label">
                 <div class="vitalis-calendar-toolbar">
-                    <div class="vitalis-calendar-navigation" aria-label="Navegação entre períodos">
+                    <div class="vitalis-calendar-navigation" aria-label="Navegação entre períodos"><button class="btn btn-outline-primary" id="calendar-personal-toggle" type="button" aria-pressed="false" hidden>Agenda pessoal</button>
                         <button class="btn btn-outline-secondary" id="calendar-previous" type="button" aria-label="Período anterior"><i class="bi bi-chevron-left"></i></button>
                         <button class="btn btn-outline-primary" id="calendar-today" type="button">Hoje</button>
                         <button class="btn btn-outline-secondary" id="calendar-next" type="button" aria-label="Próximo período"><i class="bi bi-chevron-right"></i></button>
@@ -50,13 +50,14 @@
                     <div class="btn-group vitalis-calendar-views" role="group" aria-label="Modo de visualização">
                         <button class="btn btn-outline-primary" type="button" data-calendar-view="day" aria-pressed="false">Dia</button>
                         <button class="btn btn-outline-primary" type="button" data-calendar-view="week" aria-pressed="true">Semana</button>
-                        <button class="btn btn-outline-primary" type="button" data-calendar-view="month" aria-pressed="false">Mês</button>
+                        <button class="btn btn-outline-primary" type="button" data-calendar-view="month" aria-pressed="false">Mês</button><button class="btn btn-outline-primary" type="button" data-calendar-view="list" aria-pressed="false">Lista</button>
                     </div>
                 </div>
 
                 <form id="calendar-filters" class="vitalis-calendar-filters" role="search">
                     <div><label class="form-label" for="calendar-professional">Profissional</label><select class="form-select" id="calendar-professional"><option value="">Todos</option></select></div>
                     <div><label class="form-label" for="calendar-specialty">Especialidade</label><select class="form-select" id="calendar-specialty"><option value="">Todas</option></select></div>
+                    <div id="calendar-location-wrap" hidden><label class="form-label" for="calendar-location">Local</label><select class="form-select" id="calendar-location"><option value="">Todos os locais</option></select></div>
                     <div><label class="form-label" for="calendar-status-filter">Situação</label><select class="form-select" id="calendar-status-filter"><option value="todos">Todas</option><option value="agendada">Agendada</option><option value="confirmada">Confirmada</option><option value="realizada">Realizada</option><option value="cancelada">Cancelada</option><option value="nao_compareceu">Não compareceu</option></select></div>
                     <button class="btn btn-outline-primary" type="submit"><i class="bi bi-funnel"></i> Aplicar</button>
                     <button class="btn btn-outline-secondary" id="calendar-clear-filters" type="button">Limpar</button>

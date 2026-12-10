@@ -414,6 +414,77 @@
         };
     }
 
+    // Read every page before rendering. Never return a partial calendar as a complete one.
+    async function loadPersonalCalendar(requestPage, clinicId, isCurrent = () => true) {
+        const items = [];
+        const seen = new Set();
+        let timezone;
+        const civil = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value);
+        const statuses = ['agendada', 'confirmada', 'realizada', 'cancelada', 'nao_compareceu'];
+        const invalid = () => new Error('Agenda pessoal incompleta ou inválida. Atualize ou selecione um período menor.');
+        const busy = (id, start, end) => {
+            if (!civil(start) || !civil(end)) throw invalid();
+            return { id, inicio_local: start, fim_local: end, paciente_nome: 'Indisponível',
+                profissional_nome: '', especialidade_nome: '', status: 'confirmada', bloqueio_pessoal: true };
+        };
+        for (let page = 1; page <= 100; page++) {
+            if (!isCurrent()) return null;
+            const data = await requestPage(page);
+            if (!isCurrent()) return null;
+            if (!Array.isArray(data?.consultas) || !Array.isArray(data?.horarios_indisponiveis)
+                || data.paginacao?.pagina !== page || typeof data.timezone !== 'string'
+                || (page > 1 && data.timezone !== timezone)) throw invalid();
+            timezone = data.timezone;
+            if (page === 1) {
+                // API repeats blocks on every page; 1001 signals its current server-side cap.
+                if (data.horarios_indisponiveis.length >= 1001) throw invalid();
+                data.horarios_indisponiveis.forEach((block, index) => {
+                    items.push(busy('bloqueio-' + index, block.inicio_local, block.fim_local));
+                });
+            }
+            for (const item of data.consultas) {
+                if (!Number.isSafeInteger(item.clinica_id) || item.clinica_id <= 0
+                    || !Number.isSafeInteger(item.id) || item.id <= 0 || !statuses.includes(item.status)) throw invalid();
+                const key = item.clinica_id + ':' + item.id;
+                if (seen.has(key)) throw invalid();
+                seen.add(key);
+                if (!civil(item.inicio_agenda_local) || !civil(item.fim_agenda_local)) throw invalid();
+                if (String(item.clinica_id) === String(clinicId)) {
+                    items.push({ id: item.id, inicio_local: item.inicio_agenda_local,
+                        fim_local: item.fim_agenda_local, status: item.status,
+                        paciente_nome: item.paciente_nome, profissional_nome: item.profissional_nome || 'Você',
+                        especialidade_nome: item.especialidade_nome, consultorio_local_id: item.consultorio_local_id,
+                        local_nome: item.local_nome, versao: item.versao });
+                } else if (['agendada', 'confirmada'].includes(item.status)) {
+                    // No foreign patient, clinic, appointment ID, specialty or local in the rendered model.
+                    items.push(busy('externo-' + seen.size, item.inicio_agenda_local, item.fim_agenda_local));
+                }
+            }
+            if (data.paginacao.proxima_pagina === null) {
+                return { timezone, items: items.sort((a, b) => a.inicio_local.localeCompare(b.inicio_local)) };
+            }
+            if (data.paginacao.proxima_pagina !== page + 1 || !data.consultas.length) throw invalid();
+        }
+        throw invalid();
+    }
+
+    function personalCalendarDays(items, dates) {
+        return items.flatMap(item => {
+            if (!item.bloqueio_pessoal) return [item];
+            // Blocks may start before the selected period or span multiple days.
+            return dates.flatMap(day => {
+                const next = new Date(day + 'T00:00:00Z');
+                next.setUTCDate(next.getUTCDate() + 1);
+                const from = day + 'T00:00';
+                const until = next.toISOString().slice(0, 10) + 'T00:00';
+                if (item.inicio_local >= until || item.fim_local <= from) return [];
+                return [{ ...item, id: item.id + '-' + day,
+                    inicio_local: item.inicio_local < from ? from : item.inicio_local,
+                    fim_local: item.fim_local >= until ? day + 'T24:00' : item.fim_local }];
+            });
+        }).sort((a, b) => a.inicio_local.localeCompare(b.inicio_local));
+    }
+
     function dashboardAgenda(appointments, currentDate = new Date(), limit = 5) {
         const now = currentDate instanceof Date ? currentDate : new Date(currentDate);
         if (!Array.isArray(appointments) || !Number.isFinite(now.getTime()) || !Number.isInteger(limit) || limit < 1) {
@@ -448,6 +519,8 @@
         createOperationLock,
         dashboardForRole,
         dashboardAgenda,
+        loadPersonalCalendar,
+        personalCalendarDays,
         dashboardSummary,
         practiceDashboardSummary,
         formatCep,
