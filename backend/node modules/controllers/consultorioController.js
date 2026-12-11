@@ -628,6 +628,9 @@ exports.updateLocationStatus = async (req, res) => {
         return res.status(200).json({ message: 'Situação do local atualizada.' });
     } catch (error) {
         if (connection) await connection.rollback().catch(() => {});
+        if (error.code === 'ER_LOCK_DEADLOCK' || error.code === 'ER_LOCK_WAIT_TIMEOUT') {
+            return res.status(409).json({ error: 'A agenda foi alterada em paralelo. Atualize os dados e tente novamente.' });
+        }
         logFailure('location_status', error);
         return res.status(500).json({ error: 'Erro ao atualizar local de atendimento.' });
     } finally { connection?.release(); }
