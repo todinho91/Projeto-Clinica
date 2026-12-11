@@ -706,6 +706,60 @@ test('MySQL 8 valida fluxo completo, concorrência, rollback e isolamento de con
         `, [locationA.body.id, clinicA, conflictingAppointmentLocation.body.id, externalContextAppointment.insertId]);
         assert.deepEqual(appointmentConflictPreserved, { local_status: 'inativo', consulta_status: 'agendada' });
 
+        const raceLocation = response();
+        await controllers.practice.createLocation({
+            ...ownerRequest, body: {
+                nome: 'Unidade Sintética Concorrente', endereco_linha: 'Rua de Teste, 8',
+                cidade: 'São Paulo', uf: 'SP'
+            }
+        }, raceLocation);
+        assert.equal(raceLocation.statusCode, 201);
+        const raceGrade = response();
+        await controllers.availability.replaceWeeklyAvailability({
+            ...ownerRequest, params: { professionalId: String(ownerProfile.profissional_id) },
+            body: { consultorio_local_id: raceLocation.body.id, intervalos: Array.from({ length: 7 }, (_, day) => ({
+                dia_semana: day, tipo: 'atendimento', inicio: '08:00', fim: '18:00'
+            })) }
+        }, raceGrade);
+        assert.equal(raceGrade.statusCode, 200);
+        const raceStartDate = new Date(Date.now() + 15 * 86400000);
+        const raceLocalDate = `${raceStartDate.getUTCFullYear()}-${String(raceStartDate.getUTCMonth() + 1).padStart(2, '0')}-${String(raceStartDate.getUTCDate()).padStart(2, '0')}`;
+        const concurrentBooking = response();
+        const concurrentDeactivation = response();
+        await Promise.all([
+            controllers.appointment.agendarConsulta({ ...ownerRequest, body: {
+                paciente_id: patient.body.id, profissional_id: ownerProfile.profissional_id,
+                especialidade_id: specialty.body.id, consultorio_local_id: raceLocation.body.id,
+                inicio_local: `${raceLocalDate}T11:00`, duracao_minutos: 30
+            } }, concurrentBooking),
+            controllers.practice.updateLocationStatus({
+                ...ownerRequest, params: { id: String(raceLocation.body.id) },
+                body: { status: 'inativo' }
+            }, concurrentDeactivation)
+        ]);
+        if (concurrentBooking.statusCode === 201) {
+            assert.equal(concurrentDeactivation.statusCode, 409,
+                'reserva serializada vence e impede desativação com consulta futura');
+        } else {
+            assert.equal(concurrentBooking.statusCode, 404,
+                'desativação serializada vence e impede reserva direta no local inativo');
+            assert.equal(concurrentDeactivation.statusCode, 200);
+        }
+        const [[raceState]] = await setup.execute(`
+            SELECT l.status AS local_status,
+                   (SELECT COUNT(*) FROM consultas c WHERE c.clinica_id = l.clinica_id
+                     AND c.consultorio_local_id = l.id AND c.status IN ('agendada','confirmada')
+                     AND c.fim_em > UTC_TIMESTAMP(6)) AS consultas_futuras
+            FROM consultorio_locais l WHERE l.clinica_id = ? AND l.id = ?
+        `, [clinicA, raceLocation.body.id]);
+        if (concurrentBooking.statusCode === 201) {
+            assert.deepEqual({ status: raceState.local_status, future: Number(raceState.consultas_futuras) },
+                { status: 'ativo', future: 1 });
+        } else {
+            assert.deepEqual({ status: raceState.local_status, future: Number(raceState.consultas_futuras) },
+                { status: 'inativo', future: 0 });
+        }
+
         const futureLocation = response();
         await controllers.practice.createLocation({
             ...ownerRequest, body: {
