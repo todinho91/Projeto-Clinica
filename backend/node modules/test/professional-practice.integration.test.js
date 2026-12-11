@@ -741,8 +741,8 @@ test('MySQL 8 valida fluxo completo, concorrência, rollback e isolamento de con
             assert.equal(concurrentDeactivation.statusCode, 409,
                 'reserva serializada vence e impede desativação com consulta futura');
         } else {
-            assert.equal(concurrentBooking.statusCode, 404,
-                'desativação serializada vence e impede reserva direta no local inativo');
+            assert.ok([404, 409].includes(concurrentBooking.statusCode),
+                'desativação ou rollback por conflito de transação impede reserva');
             assert.equal(concurrentDeactivation.statusCode, 200);
         }
         const [[raceState]] = await setup.execute(`
