@@ -167,6 +167,7 @@ test('MySQL 8: upgrade 015, API clínica, versões, concorrência, isolamento e 
         `, [patientOwn, legacyMigrationAppointment, own, po, own, legacyMigrationAppointment,
             recordId, own, recordId, own, recordId]);
         assert.deepEqual(Object.values(pre019Data).map(Number), [1, 1, 1, 1, 1, 2, 2]);
+        const pre019Counts = await counts();
         const pre019Schedule = await setup.execute(`
             SELECT dia_semana, tipo, inicio_local, fim_local, status
             FROM disponibilidades_profissional WHERE clinica_id = ? AND profissional_id = ?
@@ -211,7 +212,7 @@ test('MySQL 8: upgrade 015, API clínica, versões, concorrência, isolamento e 
             FROM disponibilidades_profissional WHERE clinica_id = ? AND profissional_id = ?
         `, [own, po]);
         assert.deepEqual(post019Schedule[0], pre019Schedule[0]);
-        assert.deepEqual(await counts(),beforeCounts);
+        assert.deepEqual(await counts(),pre019Counts);
         const [after] = await setup.query('SELECT version,checksum FROM schema_migrations ORDER BY version');
         assert.deepEqual(after.slice(0,18),pre019);
         const repeated = await runMigrations({ connection: setup, migrationsDir, logger: { info() {} } });
