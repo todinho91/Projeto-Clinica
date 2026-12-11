@@ -91,10 +91,21 @@ async function runBrowser({setup,doctor,secretary,clinicA,clinicB,clinicOwn,ap,a
             [clinicOwn,doctor]
         );
         assert.ok(ownProfile);
-        const [[ownSpecialty]]=await setup.execute(
+        let [[ownSpecialty]]=await setup.execute(
             'SELECT especialidade_id FROM profissional_especialidades WHERE clinica_id=? AND profissional_id=? LIMIT 1',
             [clinicOwn,ownProfile.id]
         );
+        if(!ownSpecialty){
+            const [specialty]=await setup.execute(
+                "INSERT INTO especialidades (clinica_id,nome,status) VALUES (?,'Especialidade Sintética Browser','ativa')",
+                [clinicOwn]
+            );
+            await setup.execute(
+                'INSERT INTO profissional_especialidades (clinica_id,profissional_id,especialidade_id) VALUES (?,?,?)',
+                [clinicOwn,ownProfile.id,specialty.insertId]
+            );
+            ownSpecialty={especialidade_id:Number(specialty.insertId)};
+        }
         assert.ok(ownSpecialty);
         const gradeSaved=await ownerContext.request.post(
             origin+'/api/disponibilidade/profissionais/'+ownProfile.id+'/semana',

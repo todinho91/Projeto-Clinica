@@ -113,13 +113,16 @@ test('MySQL 8: upgrade 015, API clínica, versões, concorrência, isolamento e 
                 clinica_id, profissional_id, dia_semana, tipo, inicio_local, fim_local, status
             ) VALUES (?, ?, 6, 'atendimento', '08:00', '12:00', 'ativo')
         `, [own, po]);
+        const legacyMigrationAppointment = await appointment(
+            own, patientOwn, po, doctor, '2020-02-01', 'realizada'
+        );
         await setup.execute(`
             INSERT INTO consultas_historico (
                 clinica_id, consulta_id, versao, acao, status_anterior, status_novo,
                 inicio_novo, fim_novo, alterado_por_usuario_id
             ) VALUES (?, ?, 1, 'status_alterado', 'confirmada', 'realizada',
                       '2020-01-01 10:00:00', '2020-01-01 10:30:00', ?)
-        `, [own, apOwn, doctor]);
+        `, [own, legacyMigrationAppointment, doctor]);
         await setup.execute(`
             INSERT INTO prontuario_chaves (
                 clinica_id, chave_id, ativa, dek_protegida, wrap_iv, wrap_tag, formato
@@ -133,7 +136,7 @@ test('MySQL 8: upgrade 015, API clínica, versões, concorrência, isolamento e 
                 clinica_id, paciente_id, consulta_id, profissional_id, autor_usuario_id,
                 estado, versao_atual, atendimento_inicio_em, criado_em
             ) VALUES (?, ?, ?, ?, ?, 'finalizado', 2, '2020-01-01 10:00:00', '2020-01-01 10:00:00')
-        `, [own, patientOwn, apOwn, po, doctor]);
+        `, [own, patientOwn, legacyMigrationAppointment, po, doctor]);
         const recordId = Number(legacyRecord.insertId);
         const clinicalVersion = (version, type, previous) => setup.execute(`
             INSERT INTO prontuario_versoes (
@@ -161,7 +164,8 @@ test('MySQL 8: upgrade 015, API clínica, versões, concorrência, isolamento e 
                 (SELECT COUNT(*) FROM prontuario_registros WHERE id = ?) AS prontuarios,
                 (SELECT COUNT(*) FROM prontuario_versoes WHERE clinica_id = ? AND registro_id = ?) AS versoes,
                 (SELECT COUNT(*) FROM prontuario_envelopes WHERE clinica_id = ? AND registro_id = ?) AS envelopes
-        `, [patientOwn, apOwn, own, po, own, apOwn, recordId, own, recordId, own, recordId]);
+        `, [patientOwn, legacyMigrationAppointment, own, po, own, legacyMigrationAppointment,
+            recordId, own, recordId, own, recordId]);
         assert.deepEqual(Object.values(pre019Data).map(Number), [1, 1, 1, 1, 1, 2, 2]);
         const pre019Schedule = await setup.execute(`
             SELECT dia_semana, tipo, inicio_local, fim_local, status
@@ -184,7 +188,7 @@ test('MySQL 8: upgrade 015, API clínica, versões, concorrência, isolamento e 
                    (SELECT COUNT(*) FROM consultas WHERE id = ? AND consultorio_local_id IS NULL) AS preserved_legacy_appointments,
                    (SELECT COUNT(*) FROM disponibilidades_profissional WHERE clinica_id = ? AND profissional_id = ? AND consultorio_local_id IS NULL) AS preserved_legacy_schedules,
                    (SELECT COUNT(*) FROM consultas_historico WHERE clinica_id = ? AND consulta_id = ? AND local_anterior_id IS NULL AND local_novo_id IS NULL) AS preserved_legacy_history
-        `, [apOwn, own, po, own, apOwn]);
+        `, [legacyMigrationAppointment, own, po, own, legacyMigrationAppointment]);
         assert.equal(Number(legacyRows.assigned_appointments), 0);
         assert.equal(Number(legacyRows.assigned_schedules), 0);
         assert.equal(Number(legacyRows.preserved_legacy_appointments), 1);
@@ -199,7 +203,8 @@ test('MySQL 8: upgrade 015, API clínica, versões, concorrência, isolamento e 
                 (SELECT COUNT(*) FROM prontuario_registros WHERE id = ?) AS prontuarios,
                 (SELECT COUNT(*) FROM prontuario_versoes WHERE clinica_id = ? AND registro_id = ?) AS versoes,
                 (SELECT COUNT(*) FROM prontuario_envelopes WHERE clinica_id = ? AND registro_id = ?) AS envelopes
-        `, [patientOwn, apOwn, own, po, own, apOwn, recordId, own, recordId, own, recordId]);
+        `, [patientOwn, legacyMigrationAppointment, own, po, own, legacyMigrationAppointment,
+            recordId, own, recordId, own, recordId]);
         assert.deepEqual(post019Data, pre019Data, 'dados clínicos, versões cifradas e vínculos sobrevivem ao upgrade');
         const post019Schedule = await setup.execute(`
             SELECT dia_semana, tipo, inicio_local, fim_local, status
