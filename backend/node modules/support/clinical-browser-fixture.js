@@ -148,7 +148,9 @@ async function runBrowser({setup,doctor,secretary,clinicA,clinicB,clinicOwn,ap,a
             origin+'/api/consultorio/locais/'+reactivationLocation+'/status',
             {headers:ownerAuth,data:{status:'ativo'}}
         );
-        assert.equal(reactivated.status(),200,'reativação mantém a grade previamente salva');
+        const reactivatedBody=await reactivated.json();
+        assert.equal(reactivated.status(),200,
+            'reativação mantém a grade previamente salva: '+JSON.stringify(reactivatedBody));
         const restoredGrade=await ownerContext.request.get(
             origin+'/api/disponibilidade/profissionais/'+ownProfile.id+'?consultorio_local_id='+reactivationLocation,
             {headers:ownerAuth}
