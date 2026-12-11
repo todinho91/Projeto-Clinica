@@ -126,10 +126,10 @@ test('MySQL 8: upgrade 015, API clínica, versões, concorrência, isolamento e 
         await setup.execute(`
             INSERT INTO prontuario_chaves (
                 clinica_id, chave_id, ativa, dek_protegida, wrap_iv, wrap_tag, formato
-            ) VALUES (?, ?, 1, ?, ?, ?, 1)
+            ) VALUES (?, ?, NULL, ?, ?, ?, 1)
         `, [own, randomUUID(), randomBytes(32), randomBytes(12), randomBytes(16)]);
         const [[storedKey]] = await setup.execute(`
-            SELECT chave_id FROM prontuario_chaves WHERE clinica_id = ? AND ativa = 1
+            SELECT chave_id FROM prontuario_chaves WHERE clinica_id = ? ORDER BY criado_em DESC LIMIT 1
         `, [own]);
         const [legacyRecord] = await setup.execute(`
             INSERT INTO prontuario_registros (
