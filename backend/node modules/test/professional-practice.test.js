@@ -274,6 +274,7 @@ test('titular preserva por desativação local com histórico e bloqueia exclus�
     assert.equal(historical.body.status, 'inativo');
     assert.ok(executions.some(({ sql }) => /UPDATE consultorio_locais SET status = 'inativo'/.test(sql)));
     assert.ok(executions.some(({ sql }) => /local_atendimento_exclusao_convertida_em_desativacao/.test(sql)));
+    assert.equal(executions.some(({ sql }) => /UPDATE disponibilidades_profissional/.test(sql)), false);
     assert.equal(executions.some(({ sql }) => /^\s*DELETE FROM consultorio_locais/.test(sql)), false);
     assert.equal(commit.mock.callCount(), 1);
 
@@ -287,6 +288,73 @@ test('titular preserva por desativação local com histórico e bloqueia exclus�
     assert.equal(executions.some(({ sql }) => /^\s*DELETE FROM consultorio_locais/.test(sql)), false);
     assert.equal(commit.mock.callCount(), 1);
     assert.equal(rollback.mock.callCount(), 1);
+});
+
+test('reativação preserva a grade e não restaura intervalos inativos', async (t) => {
+    const executions = [];
+    const conn = connection(async (sql, params) => {
+        executions.push({ sql, params });
+        if (/FROM consultorios_profissionais cp/.test(sql)) return [[{
+            clinica_id: 20, titular_usuario_id: 7, status: 'ativo', clinica_status: 'ativa',
+            vinculo_status: 'ativo', papel: 'profissional', usuario_status: 'ativo',
+            profissional_status: 'ativo', profissional_id: 30, usuario_id: 7, timezone: 'America/Sao_Paulo'
+        }]];
+        if (/SELECT status_verificacao FROM identidades_profissionais/.test(sql)) return [[{ status_verificacao: 'verificada' }]];
+        if (/FROM consultorio_locais/.test(sql)) return [[{ id: 41, status: 'inativo' }]];
+        if (/FROM disponibilidades_profissional/.test(sql) && /consultorio_local_id = \?/.test(sql)) {
+            assert.match(sql, /status = 'ativo'/);
+            return [[{ dia_semana: 6, tipo: 'atendimento', inicio_local: '08:00:00', fim_local: '12:00:00' }]];
+        }
+        if (/JOIN consultorio_locais l/.test(sql)) return [[]];
+        if (/JOIN profissionais p/.test(sql) && /c\.status IN/.test(sql)) return [[]];
+        return [{ affectedRows: 1 }];
+    });
+    const commit = t.mock.method(conn, 'commit');
+    t.mock.method(pool, 'getConnection', async () => conn);
+    const res = response();
+    await controller.updateLocationStatus({
+        userId: 7, tenant: { clinicId: 20, role: 'profissional' },
+        params: { id: '41' }, body: { status: 'ativo' }
+    }, res);
+    assert.equal(res.statusCode, 200);
+    assert.equal(commit.mock.callCount(), 1);
+    assert.equal(executions.some(({ sql }) => /UPDATE disponibilidades_profissional/.test(sql)), false);
+    assert.ok(executions.some(({ sql, params }) => /local_atendimento_status_alterado/.test(sql)
+        && params[3].includes('grade_preservada')));
+});
+
+test('reativação bloqueia grade concorrente e registra auditoria sem reativar intervalos', async (t) => {
+    const executions = [];
+    const conn = connection(async (sql, params) => {
+        executions.push({ sql, params });
+        if (/FROM consultorios_profissionais cp/.test(sql)) return [[{
+            clinica_id: 20, titular_usuario_id: 7, status: 'ativo', clinica_status: 'ativa',
+            vinculo_status: 'ativo', papel: 'profissional', usuario_status: 'ativo',
+            profissional_status: 'ativo', profissional_id: 30, usuario_id: 7, timezone: 'America/Sao_Paulo'
+        }]];
+        if (/SELECT status_verificacao FROM identidades_profissionais/.test(sql)) return [[{ status_verificacao: 'verificada' }]];
+        if (/FROM consultorio_locais/.test(sql)) return [[{ id: 41, status: 'inativo' }]];
+        if (/FROM disponibilidades_profissional/.test(sql) && /consultorio_local_id = \?/.test(sql)) {
+            return [[{ dia_semana: 6, tipo: 'atendimento', inicio_local: '08:00:00', fim_local: '12:00:00' }]];
+        }
+        if (/JOIN consultorio_locais l/.test(sql)) {
+            return [[{ dia_semana: 6, inicio_local: '11:00:00', fim_local: '13:00:00' }]];
+        }
+        return [{ affectedRows: 1 }];
+    });
+    const commit = t.mock.method(conn, 'commit');
+    t.mock.method(pool, 'getConnection', async () => conn);
+    const res = response();
+    await controller.updateLocationStatus({
+        userId: 7, tenant: { clinicId: 20, role: 'profissional' },
+        params: { id: '41' }, body: { status: 'ativo' }
+    }, res);
+    assert.equal(res.statusCode, 409);
+    assert.match(res.body.error, /conflita com outra unidade/);
+    assert.equal(commit.mock.callCount(), 1);
+    assert.equal(executions.some(({ sql }) => /UPDATE consultorio_locais SET status/.test(sql)), false);
+    assert.equal(executions.some(({ sql }) => /UPDATE disponibilidades_profissional/.test(sql)), false);
+    assert.ok(executions.some(({ sql }) => /local_atendimento_reativacao_bloqueada/.test(sql)));
 });
 
 test('exclusão de local exige titular profissional e permanece isolada por tenant', async (t) => {

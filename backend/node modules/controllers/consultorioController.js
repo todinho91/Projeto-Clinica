@@ -1,6 +1,7 @@
 const pool = require('../config/database');
 const { professionalIdentity } = require('../support/professional-identity');
 const { acquireProfessionalAgendaMutex } = require('../support/agenda-mutex');
+const { utcToLocal } = require('../support/clinic-time');
 
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const UF = /^[A-Z]{2}$/;
@@ -14,6 +15,88 @@ function text(value, min, max) {
 function positiveId(value) {
     const parsed = Number(value);
     return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
+function clockMinutes(value) {
+    const match = String(value || '').match(/^(\d{2}):(\d{2})(?::\d{2})?$/);
+    return match ? Number(match[1]) * 60 + Number(match[2]) : null;
+}
+
+function intervalsOverlap(firstStart, firstEnd, secondStart, secondEnd) {
+    return firstStart < secondEnd && firstEnd > secondStart;
+}
+
+function localAppointmentOverlapsSchedule(startUtc, endUtc, timezoneName, schedules) {
+    const localStart = utcToLocal(startUtc, timezoneName);
+    const localEnd = utcToLocal(endUtc, timezoneName);
+    if (!localStart || !localEnd) return false;
+    const wallStart = new Date(`${localStart}:00Z`);
+    const wallEnd = new Date(`${localEnd}:00Z`);
+    if (!Number.isFinite(wallStart.getTime()) || !Number.isFinite(wallEnd.getTime())
+        || wallEnd <= wallStart) return false;
+    let cursor = wallStart;
+    while (cursor < wallEnd) {
+        const nextDay = new Date(Date.UTC(
+            cursor.getUTCFullYear(), cursor.getUTCMonth(), cursor.getUTCDate() + 1
+        ));
+        const segmentEnd = nextDay < wallEnd ? nextDay : wallEnd;
+        const day = cursor.getUTCDay();
+        const segmentStartMinute = cursor.getUTCHours() * 60 + cursor.getUTCMinutes();
+        const segmentEndMinute = segmentEnd.getTime() === nextDay.getTime()
+            ? 1440 : segmentEnd.getUTCHours() * 60 + segmentEnd.getUTCMinutes();
+        if (schedules.some((schedule) => Number(schedule.dia_semana) === day
+            && schedule.tipo === 'atendimento'
+            && intervalsOverlap(
+                clockMinutes(schedule.inicio_local), clockMinutes(schedule.fim_local),
+                segmentStartMinute, segmentEndMinute
+            ))) return true;
+        cursor = segmentEnd;
+    }
+    return false;
+}
+
+async function locationReactivationConflict(connection, clinicId, locationId, owner) {
+    const [schedules] = await connection.execute(`
+        SELECT dia_semana, tipo, inicio_local, fim_local
+        FROM disponibilidades_profissional
+        WHERE clinica_id = ? AND profissional_id = ? AND consultorio_local_id = ?
+          AND status = 'ativo' AND tipo = 'atendimento'
+        ORDER BY dia_semana, inicio_local FOR UPDATE
+    `, [clinicId, owner.profissional_id, locationId]);
+    if (!schedules.length) return null;
+
+    const [otherSchedules] = await connection.execute(`
+        SELECT d.dia_semana, d.inicio_local, d.fim_local
+        FROM disponibilidades_profissional d
+        LEFT JOIN consultorio_locais l ON l.clinica_id = d.clinica_id
+          AND l.id = d.consultorio_local_id
+        WHERE d.clinica_id = ? AND d.profissional_id = ?
+          AND (d.consultorio_local_id IS NULL
+            OR (d.consultorio_local_id <> ? AND l.status = 'ativo'))
+          AND d.status = 'ativo'
+          AND d.tipo = 'atendimento'
+        ORDER BY d.dia_semana, d.inicio_local FOR UPDATE
+    `, [clinicId, owner.profissional_id, locationId]);
+    const scheduleConflict = schedules.some((schedule) => otherSchedules.some((other) =>
+        Number(schedule.dia_semana) === Number(other.dia_semana)
+        && intervalsOverlap(
+            clockMinutes(schedule.inicio_local), clockMinutes(schedule.fim_local),
+            clockMinutes(other.inicio_local), clockMinutes(other.fim_local)
+        )));
+    if (scheduleConflict) return 'grade';
+
+    // Identity is verified by ownerContext. Serialize against bookings in every linked context.
+    const [appointments] = await connection.execute(`
+        SELECT c.inicio_em, c.fim_em
+        FROM consultas c
+        JOIN profissionais p ON p.clinica_id = c.clinica_id AND p.id = c.profissional_id
+        WHERE p.usuario_id = ? AND c.status IN ('agendada', 'confirmada')
+          AND c.fim_em > UTC_TIMESTAMP(6)
+        ORDER BY c.inicio_em FOR UPDATE
+    `, [owner.usuario_id]);
+    return appointments.some((appointment) => localAppointmentOverlapsSchedule(
+        appointment.inicio_em, appointment.fim_em, owner.timezone, schedules
+    )) ? 'consulta' : null;
 }
 
 function timezone(value) {
@@ -435,10 +518,6 @@ exports.deleteLocation = async (req, res) => {
                 });
             }
 
-            const [scheduleUpdate] = await connection.execute(`
-                UPDATE disponibilidades_profissional SET status = 'inativo'
-                WHERE clinica_id = ? AND consultorio_local_id = ? AND status = 'ativo'
-            `, [clinicId, locationId]);
             await connection.execute(`
                 UPDATE consultorio_locais SET status = 'inativo'
                 WHERE clinica_id = ? AND id = ? AND status <> 'inativo'
@@ -449,7 +528,7 @@ exports.deleteLocation = async (req, res) => {
             `, [clinicId, req.userId, locationId, JSON.stringify({
                 nome: locations[0].nome,
                 motivo: 'dependencias_historicas',
-                disponibilidades_inativadas: Number(scheduleUpdate.affectedRows || 0)
+                grade_preservada: true
             })]);
             await connection.commit();
             return res.status(200).json({
@@ -505,7 +584,6 @@ exports.updateLocationStatus = async (req, res) => {
             await connection.rollback();
             return res.status(404).json({ error: 'Local não encontrado no consultório ativo.' });
         }
-        let schedulesInactivated = 0;
         if (status === 'inativo' && locations[0].status !== 'inativo') {
             const [futureAppointments] = await connection.execute(`
                 SELECT id FROM consultas
@@ -519,11 +597,23 @@ exports.updateLocationStatus = async (req, res) => {
                     error: 'Este local possui consultas futuras. Reagende ou cancele-as antes de desativar.'
                 });
             }
-            const [scheduleUpdate] = await connection.execute(`
-                UPDATE disponibilidades_profissional SET status = 'inativo'
-                WHERE clinica_id = ? AND consultorio_local_id = ? AND status = 'ativo'
-            `, [req.tenant.clinicId, locationId]);
-            schedulesInactivated = Number(scheduleUpdate.affectedRows || 0);
+        }
+        if (status === 'ativo' && locations[0].status === 'inativo') {
+            const conflict = await locationReactivationConflict(
+                connection, req.tenant.clinicId, locationId, owner
+            );
+            if (conflict) {
+                await connection.execute(`
+                    INSERT INTO auditoria (clinica_id, usuario_id, acao, entidade_tipo, entidade_id, metadados)
+                    VALUES (?, ?, 'local_atendimento_reativacao_bloqueada', 'consultorio_local', ?, ?)
+                `, [req.tenant.clinicId, req.userId, locationId, JSON.stringify({ motivo: conflict })]);
+                await connection.commit();
+                return res.status(409).json({
+                    error: conflict === 'grade'
+                        ? 'A grade deste local conflita com outra unidade ativa. Ajuste os horários antes de reativar.'
+                        : 'Há uma consulta futura conflitante em outro contexto. Reagende-a antes de reativar.'
+                });
+            }
         }
         await connection.execute(`
             UPDATE consultorio_locais SET status = ? WHERE clinica_id = ? AND id = ?
@@ -532,7 +622,7 @@ exports.updateLocationStatus = async (req, res) => {
             INSERT INTO auditoria (clinica_id, usuario_id, acao, entidade_tipo, entidade_id, metadados)
             VALUES (?, ?, 'local_atendimento_status_alterado', 'consultorio_local', ?, ?)
         `, [req.tenant.clinicId, req.userId, locationId, JSON.stringify({
-            status, disponibilidades_inativadas: schedulesInactivated
+            status, grade_preservada: true
         })]);
         await connection.commit();
         return res.status(200).json({ message: 'Situação do local atualizada.' });

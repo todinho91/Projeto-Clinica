@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { randomBytes } = require('node:crypto');
+const { randomBytes, randomUUID } = require('node:crypto');
 const { promises: fs } = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -108,6 +108,65 @@ test('MySQL 8: upgrade 015, API clínica, versões, concorrência, isolamento e 
             path.join(temp, '018_clinical_crypto_events.sql'));
         const upgradeTo018 = await runMigrations({ connection: setup, migrationsDir: temp, logger: { info() {} } });
         assert.deepEqual(upgradeTo018.applied, ['017_clinical_record_encryption.sql', '018_clinical_crypto_events.sql']);
+        await setup.execute(`
+            INSERT INTO disponibilidades_profissional (
+                clinica_id, profissional_id, dia_semana, tipo, inicio_local, fim_local, status
+            ) VALUES (?, ?, 6, 'atendimento', '08:00', '12:00', 'ativo')
+        `, [own, po]);
+        await setup.execute(`
+            INSERT INTO consultas_historico (
+                clinica_id, consulta_id, versao, acao, status_anterior, status_novo,
+                inicio_novo, fim_novo, alterado_por_usuario_id
+            ) VALUES (?, ?, 1, 'status_alterado', 'confirmada', 'realizada',
+                      '2020-01-01 10:00:00', '2020-01-01 10:30:00', ?)
+        `, [own, apOwn, doctor]);
+        await setup.execute(`
+            INSERT INTO prontuario_chaves (
+                clinica_id, chave_id, ativa, dek_protegida, wrap_iv, wrap_tag, formato
+            ) VALUES (?, ?, 1, ?, ?, ?, 1)
+        `, [own, randomUUID(), randomBytes(32), randomBytes(12), randomBytes(16)]);
+        const [[storedKey]] = await setup.execute(`
+            SELECT chave_id FROM prontuario_chaves WHERE clinica_id = ? AND ativa = 1
+        `, [own]);
+        const [legacyRecord] = await setup.execute(`
+            INSERT INTO prontuario_registros (
+                clinica_id, paciente_id, consulta_id, profissional_id, autor_usuario_id,
+                estado, versao_atual, atendimento_inicio_em, criado_em
+            ) VALUES (?, ?, ?, ?, ?, 'finalizado', 2, '2020-01-01 10:00:00', '2020-01-01 10:00:00')
+        `, [own, patientOwn, apOwn, po, doctor]);
+        const recordId = Number(legacyRecord.insertId);
+        const clinicalVersion = (version, type, previous) => setup.execute(`
+            INSERT INTO prontuario_versoes (
+                clinica_id, registro_id, versao, versao_anterior, tipo, autor_usuario_id,
+                autor_snapshot, schema_version, conteudo, criado_em
+            ) VALUES (?, ?, ?, ?, ?, ?, NULL, 1, NULL, ?)
+        `, [own, recordId, version, previous, type, doctor, `2020-01-01 10:0${version}:00`]);
+        await clinicalVersion(1, 'rascunho', null);
+        await clinicalVersion(2, 'finalizacao', 1);
+        for (const version of [1, 2]) {
+            await setup.execute(`
+                INSERT INTO prontuario_envelopes (
+                    clinica_id, registro_id, versao, chave_id, conteudo_cifrado,
+                    iv, auth_tag, aad_version
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 1)
+            `, [own, recordId, version, storedKey.chave_id,
+                randomBytes(48), randomBytes(12), randomBytes(16)]);
+        }
+        const [[pre019Data]] = await setup.execute(`
+            SELECT
+                (SELECT COUNT(*) FROM pacientes WHERE id = ?) AS pacientes,
+                (SELECT COUNT(*) FROM consultas WHERE id = ?) AS consultas,
+                (SELECT COUNT(*) FROM disponibilidades_profissional WHERE clinica_id = ? AND profissional_id = ?) AS disponibilidades,
+                (SELECT COUNT(*) FROM consultas_historico WHERE clinica_id = ? AND consulta_id = ?) AS historico,
+                (SELECT COUNT(*) FROM prontuario_registros WHERE id = ?) AS prontuarios,
+                (SELECT COUNT(*) FROM prontuario_versoes WHERE clinica_id = ? AND registro_id = ?) AS versoes,
+                (SELECT COUNT(*) FROM prontuario_envelopes WHERE clinica_id = ? AND registro_id = ?) AS envelopes
+        `, [patientOwn, apOwn, own, po, own, apOwn, recordId, own, recordId, own, recordId]);
+        assert.deepEqual(Object.values(pre019Data).map(Number), [1, 1, 1, 1, 1, 2, 2]);
+        const pre019Schedule = await setup.execute(`
+            SELECT dia_semana, tipo, inicio_local, fim_local, status
+            FROM disponibilidades_profissional WHERE clinica_id = ? AND profissional_id = ?
+        `, [own, po]);
         const [pre019] = await setup.query('SELECT version,checksum FROM schema_migrations ORDER BY version');
         await setup.query('ALTER TABLE consultas ADD COLUMN consultorio_local_id BIGINT UNSIGNED NULL');
         await assert.rejects(runMigrations({ connection: setup, migrationsDir, logger: { info() {} } }), /MIGRATION_019_PARTIAL/);
@@ -121,13 +180,35 @@ test('MySQL 8: upgrade 015, API clínica, versões, concorrência, isolamento e 
         assert.equal(upgrade.skipped.length,18);
         const [[legacyRows]] = await setup.query(`
             SELECT (SELECT COUNT(*) FROM consultas WHERE consultorio_local_id IS NOT NULL) AS assigned_appointments,
-                   (SELECT COUNT(*) FROM disponibilidades_profissional WHERE consultorio_local_id IS NOT NULL) AS assigned_schedules
-        `);
+                   (SELECT COUNT(*) FROM disponibilidades_profissional WHERE consultorio_local_id IS NOT NULL) AS assigned_schedules,
+                   (SELECT COUNT(*) FROM consultas WHERE id = ? AND consultorio_local_id IS NULL) AS preserved_legacy_appointments,
+                   (SELECT COUNT(*) FROM disponibilidades_profissional WHERE clinica_id = ? AND profissional_id = ? AND consultorio_local_id IS NULL) AS preserved_legacy_schedules,
+                   (SELECT COUNT(*) FROM consultas_historico WHERE clinica_id = ? AND consulta_id = ? AND local_anterior_id IS NULL AND local_novo_id IS NULL) AS preserved_legacy_history
+        `, [apOwn, own, po, own, apOwn]);
         assert.equal(Number(legacyRows.assigned_appointments), 0);
         assert.equal(Number(legacyRows.assigned_schedules), 0);
+        assert.equal(Number(legacyRows.preserved_legacy_appointments), 1);
+        assert.equal(Number(legacyRows.preserved_legacy_schedules), 1);
+        assert.equal(Number(legacyRows.preserved_legacy_history), 1);
+        const [[post019Data]] = await setup.execute(`
+            SELECT
+                (SELECT COUNT(*) FROM pacientes WHERE id = ?) AS pacientes,
+                (SELECT COUNT(*) FROM consultas WHERE id = ?) AS consultas,
+                (SELECT COUNT(*) FROM disponibilidades_profissional WHERE clinica_id = ? AND profissional_id = ?) AS disponibilidades,
+                (SELECT COUNT(*) FROM consultas_historico WHERE clinica_id = ? AND consulta_id = ?) AS historico,
+                (SELECT COUNT(*) FROM prontuario_registros WHERE id = ?) AS prontuarios,
+                (SELECT COUNT(*) FROM prontuario_versoes WHERE clinica_id = ? AND registro_id = ?) AS versoes,
+                (SELECT COUNT(*) FROM prontuario_envelopes WHERE clinica_id = ? AND registro_id = ?) AS envelopes
+        `, [patientOwn, apOwn, own, po, own, apOwn, recordId, own, recordId, own, recordId]);
+        assert.deepEqual(post019Data, pre019Data, 'dados clínicos, versões cifradas e vínculos sobrevivem ao upgrade');
+        const post019Schedule = await setup.execute(`
+            SELECT dia_semana, tipo, inicio_local, fim_local, status
+            FROM disponibilidades_profissional WHERE clinica_id = ? AND profissional_id = ?
+        `, [own, po]);
+        assert.deepEqual(post019Schedule[0], pre019Schedule[0]);
         assert.deepEqual(await counts(),beforeCounts);
         const [after] = await setup.query('SELECT version,checksum FROM schema_migrations ORDER BY version');
-        assert.deepEqual(after.slice(0,15),before);
+        assert.deepEqual(after.slice(0,18),pre019);
         const repeated = await runMigrations({ connection: setup, migrationsDir, logger: { info() {} } });
         assert.equal(repeated.applied.length,0);
         assert.equal(repeated.skipped.length,19);
@@ -160,7 +241,7 @@ test('MySQL 8: upgrade 015, API clínica, versões, concorrência, isolamento e 
             const hash=await require('bcryptjs').hash(password,10);
             await setup.execute('UPDATE usuarios SET senha_hash=? WHERE id IN (?,?)',[hash,doctor,secretary]);
             await require('../support/clinical-browser-fixture').runBrowser({
-                setup,doctor,secretary,clinicA:a,clinicB:b,clinicOwn:own,ap,apB,apOwn,apOther,discardAp,password
+                setup,doctor,secretary,clinicA:a,clinicB:b,clinicOwn:own,ap,apB,apOwn,apOther,discardAp,patientOwn,password
             });
             return;
         }

@@ -532,8 +532,13 @@ test('MySQL 8 valida fluxo completo, concorrência, rollback e isolamento de con
             INSERT INTO disponibilidades_profissional (
                 clinica_id, profissional_id, consultorio_local_id,
                 dia_semana, tipo, inicio_local, fim_local, status
-            ) VALUES (?, ?, ?, 1, 'atendimento', '09:00', '12:00', 'ativo')
-        `, [clinicA, ownerProfile.profissional_id, historicalLocation.body.id]);
+            ) VALUES
+              (?, ?, ?, 1, 'atendimento', '19:00', '20:00', 'ativo'),
+              (?, ?, ?, 1, 'descanso', '20:00', '20:30', 'ativo'),
+              (?, ?, ?, 1, 'atendimento', '20:30', '21:00', 'inativo')
+        `, [clinicA, ownerProfile.profissional_id, historicalLocation.body.id,
+            clinicA, ownerProfile.profissional_id, historicalLocation.body.id,
+            clinicA, ownerProfile.profissional_id, historicalLocation.body.id]);
         const historicalStart = new Date(Date.now() - 2 * 86400000);
         const historicalEnd = new Date(historicalStart.getTime() + 30 * 60000);
         const sqlTime = (value) => value.toISOString().slice(0, 19).replace('T', ' ');
@@ -559,11 +564,147 @@ test('MySQL 8 valida fluxo completo, concorrência, rollback e isolamento de con
             WHERE loc.clinica_id = ? AND loc.id = ? AND c.id = ?
         `, [clinicA, historicalLocation.body.id, historicalAppointment.insertId]);
         assert.deepEqual(preservedHistorical, { status: 'inativo', consulta_status: 'realizada' });
-        const [[preservedAvailability]] = await setup.execute(`
-            SELECT status FROM disponibilidades_profissional
+        const [preservedAvailability] = await setup.execute(`
+            SELECT tipo, inicio_local, fim_local, status FROM disponibilidades_profissional
             WHERE clinica_id = ? AND profissional_id = ? AND consultorio_local_id = ?
+            ORDER BY inicio_local
         `, [clinicA, ownerProfile.profissional_id, historicalLocation.body.id]);
-        assert.equal(preservedAvailability.status, 'inativo');
+        assert.deepEqual(preservedAvailability.map((row) => ({
+            tipo: row.tipo, inicio_local: row.inicio_local, fim_local: row.fim_local, status: row.status
+        })), [
+            { tipo: 'atendimento', inicio_local: '19:00:00', fim_local: '20:00:00', status: 'ativo' },
+            { tipo: 'descanso', inicio_local: '20:00:00', fim_local: '20:30:00', status: 'ativo' },
+            { tipo: 'atendimento', inicio_local: '20:30:00', fim_local: '21:00:00', status: 'inativo' }
+        ]);
+        const hiddenAvailability = response();
+        await controllers.availability.getProfessionalAvailability({
+            ...ownerRequest, params: { professionalId: String(ownerProfile.profissional_id) },
+            query: { consultorio_local_id: String(historicalLocation.body.id) }
+        }, hiddenAvailability);
+        assert.equal(hiddenAvailability.statusCode, 404, 'grade não é usada enquanto o local está inativo');
+
+        const reactivate = response();
+        await controllers.practice.updateLocationStatus({
+            ...ownerRequest, params: { id: String(historicalLocation.body.id) }, body: { status: 'ativo' }
+        }, reactivate);
+        assert.equal(reactivate.statusCode, 200);
+        const visibleAvailability = response();
+        await controllers.availability.getProfessionalAvailability({
+            ...ownerRequest, params: { professionalId: String(ownerProfile.profissional_id) },
+            query: { consultorio_local_id: String(historicalLocation.body.id) }
+        }, visibleAvailability);
+        assert.equal(visibleAvailability.statusCode, 200);
+        assert.deepEqual(visibleAvailability.body.intervalos.map(({ tipo, inicio, fim }) => ({ tipo, inicio, fim })), [
+            { tipo: 'atendimento', inicio: '19:00', fim: '20:00' },
+            { tipo: 'descanso', inicio: '20:00', fim: '20:30' }
+        ]);
+        const deactivateAgain = response();
+        await controllers.practice.updateLocationStatus({
+            ...ownerRequest, params: { id: String(historicalLocation.body.id) }, body: { status: 'inativo' }
+        }, deactivateAgain);
+        assert.equal(deactivateAgain.statusCode, 200);
+        const reactivateAgain = response();
+        await controllers.practice.updateLocationStatus({
+            ...ownerRequest, params: { id: String(historicalLocation.body.id) }, body: { status: 'ativo' }
+        }, reactivateAgain);
+        assert.equal(reactivateAgain.statusCode, 200);
+        const [[auditCount]] = await setup.execute(`
+            SELECT COUNT(*) AS total FROM auditoria
+            WHERE clinica_id = ? AND entidade_id = ?
+              AND acao IN ('local_atendimento_exclusao_convertida_em_desativacao', 'local_atendimento_status_alterado')
+        `, [clinicA, historicalLocation.body.id]);
+        assert.ok(Number(auditCount.total) >= 3, 'ciclos de status são auditados');
+        const [[cycleAvailability]] = await setup.execute(`
+            SELECT COUNT(*) AS total FROM disponibilidades_profissional
+            WHERE clinica_id = ? AND profissional_id = ? AND consultorio_local_id = ?
+              AND ((status = 'ativo' AND tipo IN ('atendimento', 'descanso'))
+                OR (status = 'inativo' AND inicio_local = '20:30:00'))
+        `, [clinicA, ownerProfile.profissional_id, historicalLocation.body.id]);
+        assert.equal(Number(cycleAvailability.total), 3, 'ativação repetida não muda estados da grade');
+
+        const conflictingScheduleLocation = response();
+        await controllers.practice.createLocation({
+            ...ownerRequest, body: {
+                nome: 'Unidade Sintética Grade Conflitante', endereco_linha: 'Rua de Teste, 6',
+                cidade: 'São Paulo', uf: 'SP'
+            }
+        }, conflictingScheduleLocation);
+        assert.equal(conflictingScheduleLocation.statusCode, 201);
+        await setup.execute(`
+            INSERT INTO disponibilidades_profissional (
+                clinica_id, profissional_id, consultorio_local_id,
+                dia_semana, tipo, inicio_local, fim_local, status
+            ) VALUES (?, ?, ?, 6, 'atendimento', '08:00', '09:00', 'ativo')
+        `, [clinicA, ownerProfile.profissional_id, conflictingScheduleLocation.body.id]);
+        const preserveConflictingSchedule = response();
+        await controllers.practice.deleteLocation({
+            ...ownerRequest, params: { id: String(conflictingScheduleLocation.body.id) }
+        }, preserveConflictingSchedule);
+        assert.equal(preserveConflictingSchedule.statusCode, 200);
+        assert.equal(preserveConflictingSchedule.body.deleted, false);
+        const conflictScheduleReactivation = response();
+        await controllers.practice.updateLocationStatus({
+            ...ownerRequest, params: { id: String(conflictingScheduleLocation.body.id) },
+            body: { status: 'ativo' }
+        }, conflictScheduleReactivation);
+        assert.equal(conflictScheduleReactivation.statusCode, 409);
+        const [[scheduleLocationStatus]] = await setup.execute(
+            'SELECT status FROM consultorio_locais WHERE clinica_id = ? AND id = ?',
+            [clinicA, conflictingScheduleLocation.body.id]
+        );
+        assert.equal(scheduleLocationStatus.status, 'inativo');
+        const [[blockedScheduleAudit]] = await setup.execute(`
+            SELECT COUNT(*) AS total FROM auditoria
+            WHERE clinica_id = ? AND usuario_id = ? AND entidade_id = ?
+              AND acao = 'local_atendimento_reativacao_bloqueada'
+              AND JSON_UNQUOTE(JSON_EXTRACT(metadados, '$.motivo')) = 'grade'
+        `, [clinicA, ownerA, conflictingScheduleLocation.body.id]);
+        assert.equal(Number(blockedScheduleAudit.total), 1);
+
+        const deactivateHistoricalAgain = response();
+        await controllers.practice.updateLocationStatus({
+            ...ownerRequest, params: { id: String(historicalLocation.body.id) }, body: { status: 'inativo' }
+        }, deactivateHistoricalAgain);
+        assert.equal(deactivateHistoricalAgain.statusCode, 200);
+        const conflictingAppointmentLocation = response();
+        await controllers.practice.createLocation({
+            ...ownerRequest, body: {
+                nome: 'Unidade Sintética Consulta Conflitante', endereco_linha: 'Rua de Teste, 7',
+                cidade: 'São Paulo', uf: 'SP'
+            }
+        }, conflictingAppointmentLocation);
+        assert.equal(conflictingAppointmentLocation.statusCode, 201);
+        await setup.execute(`
+            INSERT INTO disponibilidades_profissional (
+                clinica_id, profissional_id, consultorio_local_id,
+                dia_semana, tipo, inicio_local, fim_local, status
+            ) VALUES (?, ?, ?, 6, 'atendimento', '19:00', '20:00', 'ativo')
+        `, [clinicA, ownerProfile.profissional_id, conflictingAppointmentLocation.body.id]);
+        const preserveAppointmentSchedule = response();
+        await controllers.practice.deleteLocation({
+            ...ownerRequest, params: { id: String(conflictingAppointmentLocation.body.id) }
+        }, preserveAppointmentSchedule);
+        assert.equal(preserveAppointmentSchedule.body.deleted, false);
+        const [externalContextAppointment] = await setup.execute(`
+            INSERT INTO consultas (
+                clinica_id, paciente_id, profissional_id, consultorio_local_id,
+                inicio_em, fim_em, status, criado_por_usuario_id
+            ) VALUES (?, ?, ?, ?, '2099-01-03 22:15:00', '2099-01-03 22:45:00', 'agendada', ?)
+        `, [clinicA, patient.body.id, ownerProfile.profissional_id, locationA.body.id, ownerA]);
+        const conflictAppointmentReactivation = response();
+        await controllers.practice.updateLocationStatus({
+            ...ownerRequest, params: { id: String(conflictingAppointmentLocation.body.id) },
+            body: { status: 'ativo' }
+        }, conflictAppointmentReactivation);
+        assert.equal(conflictAppointmentReactivation.statusCode, 409);
+        assert.match(conflictAppointmentReactivation.body.error, /consulta futura conflitante/);
+        const [[appointmentConflictPreserved]] = await setup.execute(`
+            SELECT l.status AS local_status, c.status AS consulta_status
+            FROM consultorio_locais l JOIN consultas c
+              ON c.clinica_id = l.clinica_id AND c.consultorio_local_id = ?
+            WHERE l.clinica_id = ? AND l.id = ? AND c.id = ?
+        `, [locationA.body.id, clinicA, conflictingAppointmentLocation.body.id, externalContextAppointment.insertId]);
+        assert.deepEqual(appointmentConflictPreserved, { local_status: 'inativo', consulta_status: 'agendada' });
 
         const futureLocation = response();
         await controllers.practice.createLocation({
