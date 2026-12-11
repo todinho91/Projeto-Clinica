@@ -85,7 +85,13 @@ async function runBrowser({setup,doctor,secretary,clinicA,clinicB,clinicOwn,ap,a
         assert.equal(locations.status(),200);
         const practiceContext=await locations.json();
         assert.equal(practiceContext.locais.length,2);
-        const reactivationLocation=practiceContext.locais[0].id;
+        const createdReactivationLocation=await ownerContext.request.post(origin+'/api/consultorio/locais',{
+            headers:ownerAuth,
+            data:{nome:'Local Sintético Reativação',endereco_linha:'Rua de Teste, 1',cidade:'Cidade Fictícia',uf:'PR',cep:'00000-000'}
+        });
+        const createdReactivationBody=await createdReactivationLocation.json();
+        assert.equal(createdReactivationLocation.status(),201,'fixture cria local isolado: '+JSON.stringify(createdReactivationBody));
+        const reactivationLocation=createdReactivationBody.id;
         const [[ownProfile]]=await setup.execute(
             'SELECT id FROM profissionais WHERE clinica_id=? AND usuario_id=? AND status=\'ativo\'',
             [clinicOwn,doctor]
