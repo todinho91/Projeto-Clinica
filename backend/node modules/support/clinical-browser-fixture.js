@@ -107,7 +107,7 @@ async function runBrowser({setup,doctor,secretary,clinicA,clinicB,clinicOwn,ap,a
             ownSpecialty={especialidade_id:Number(specialty.insertId)};
         }
         assert.ok(ownSpecialty);
-        const gradeSaved=await ownerContext.request.post(
+        const gradeSaved=await ownerContext.request.put(
             origin+'/api/disponibilidade/profissionais/'+ownProfile.id+'/semana',
             {headers:ownerAuth,data:{consultorio_local_id:reactivationLocation,intervalos:[
                 {dia_semana:6,tipo:'atendimento',inicio:'08:00',fim:'12:00'},
