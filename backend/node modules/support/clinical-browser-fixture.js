@@ -113,11 +113,36 @@ async function runBrowser({setup,doctor,secretary,clinicA,clinicB,clinicOwn,ap,a
             ownSpecialty={especialidade_id:Number(specialty.insertId)};
         }
         assert.ok(ownSpecialty);
+        const [otherActiveAttendance]=await setup.execute(`
+            SELECT d.dia_semana,d.inicio_local,d.fim_local
+            FROM disponibilidades_profissional d
+            LEFT JOIN consultorio_locais l ON l.clinica_id=d.clinica_id AND l.id=d.consultorio_local_id
+            WHERE d.clinica_id=? AND d.profissional_id=? AND d.status='ativo' AND d.tipo='atendimento'
+              AND (d.consultorio_local_id IS NULL
+                OR (d.consultorio_local_id<>? AND l.status='ativo'))
+        `,[clinicOwn,ownProfile.id,reactivationLocation]);
+        const minute=(clock)=>Number(String(clock).slice(0,2))*60+Number(String(clock).slice(3,5));
+        const slotCandidates=[];
+        for(let day=0;day<7;day++) for(let start=0;start<=22*60;start+=2*60){
+            const end=start+120;
+            // The fixture's only far-future appointment is 2099-01-01 (Thursday).
+            // Leave a wide timezone-safe window around it for the one-time conflict check.
+            if(day===4 && start<12*60 && end>6*60) continue;
+            if(otherActiveAttendance.some(row=>Number(row.dia_semana)===day
+                && start<minute(row.fim_local) && end>minute(row.inicio_local))) continue;
+            slotCandidates.push({day,start,end});
+        }
+        assert.ok(slotCandidates.length,'fixture encontra janela semanal livre nos demais locais');
+        const reactivationSlot=slotCandidates[0];
+        const slotTime=(minutes)=>`${String(Math.floor(minutes/60)).padStart(2,'0')}:${String(minutes%60).padStart(2,'0')}`;
+        const slotDate=new Date(Date.UTC(2099,0,1));
+        slotDate.setUTCDate(slotDate.getUTCDate()+((reactivationSlot.day-slotDate.getUTCDay()+7)%7));
+        const slotDateText=slotDate.toISOString().slice(0,10);
         const gradeSaved=await ownerContext.request.put(
             origin+'/api/disponibilidade/profissionais/'+ownProfile.id+'/semana',
             {headers:ownerAuth,data:{consultorio_local_id:reactivationLocation,intervalos:[
-                {dia_semana:6,tipo:'atendimento',inicio:'08:00',fim:'12:00'},
-                {dia_semana:6,tipo:'descanso',inicio:'12:00',fim:'13:00'}
+                {dia_semana:reactivationSlot.day,tipo:'atendimento',inicio:slotTime(reactivationSlot.start),fim:slotTime(reactivationSlot.end)},
+                {dia_semana:reactivationSlot.day,tipo:'descanso',inicio:slotTime(reactivationSlot.end),fim:slotTime(reactivationSlot.end+60)}
             ]}}
         );
         const gradeSavedBody=await gradeSaved.json();
@@ -134,7 +159,7 @@ async function runBrowser({setup,doctor,secretary,clinicA,clinicB,clinicOwn,ap,a
         assert.equal(hiddenGrade.status(),404,'local inativo não oferece horários');
         const hiddenSlots=await ownerContext.request.get(origin+'/api/consultas/horarios?'+new URLSearchParams({
             profissional_id:String(ownProfile.id),especialidade_id:String(ownSpecialty.especialidade_id),
-            consultorio_local_id:String(reactivationLocation),duracao_minutos:'30',data:'2099-01-03'
+            consultorio_local_id:String(reactivationLocation),duracao_minutos:'30',data:slotDateText
         }),{headers:ownerAuth});
         assert.equal(hiddenSlots.status(),404,'cálculo de horários também rejeita local inativo');
         const secretaryBeforeReactivation=await login(ownerContext,'secretaria@example.test',clinicOwn);
@@ -147,7 +172,7 @@ async function runBrowser({setup,doctor,secretary,clinicA,clinicB,clinicOwn,ap,a
             headers:ownerAuth,
             data:{paciente_id:patientOwn,profissional_id:Number(ownProfile.id),
                 especialidade_id:Number(ownSpecialty.especialidade_id),
-                inicio_local:'2099-01-03T09:00',duracao_minutos:30,consultorio_local_id:reactivationLocation}
+                inicio_local:`${slotDateText}T${slotTime(reactivationSlot.start+30)}`,duracao_minutos:30,consultorio_local_id:reactivationLocation}
         });
         assert.equal(directInactiveBooking.status(),404,'API bloqueia reserva direta em local inativo');
         const reactivated=await ownerContext.request.patch(
@@ -163,8 +188,8 @@ async function runBrowser({setup,doctor,secretary,clinicA,clinicB,clinicOwn,ap,a
         );
         assert.equal(restoredGrade.status(),200);
         assert.deepEqual((await restoredGrade.json()).intervalos.map(({dia_semana,tipo,inicio,fim})=>({dia_semana,tipo,inicio,fim})),[
-            {dia_semana:6,tipo:'atendimento',inicio:'08:00',fim:'12:00'},
-            {dia_semana:6,tipo:'descanso',inicio:'12:00',fim:'13:00'}
+            {dia_semana:reactivationSlot.day,tipo:'atendimento',inicio:slotTime(reactivationSlot.start),fim:slotTime(reactivationSlot.end)},
+            {dia_semana:reactivationSlot.day,tipo:'descanso',inicio:slotTime(reactivationSlot.end),fim:slotTime(reactivationSlot.end+60)}
         ]);
         const cycleOff=await ownerContext.request.patch(
             origin+'/api/consultorio/locais/'+reactivationLocation+'/status',
@@ -178,12 +203,12 @@ async function runBrowser({setup,doctor,secretary,clinicA,clinicB,clinicOwn,ap,a
         assert.equal(cycleOn.status(),200,'ciclos repetidos mantêm os mesmos intervalos');
         const [[scheduleStates]]=await setup.execute(`
             SELECT
-              SUM(status='ativo' AND tipo='atendimento' AND inicio_local='08:00:00') AS atendimento,
-              SUM(status='ativo' AND tipo='descanso' AND inicio_local='12:00:00') AS descanso,
+              SUM(status='ativo' AND tipo='atendimento' AND inicio_local=?) AS atendimento,
+              SUM(status='ativo' AND tipo='descanso' AND inicio_local=?) AS descanso,
               SUM(status='inativo') AS removidos
             FROM disponibilidades_profissional
             WHERE clinica_id=? AND profissional_id=? AND consultorio_local_id=?
-        `,[clinicOwn,ownProfile.id,reactivationLocation]);
+        `,[slotTime(reactivationSlot.start),slotTime(reactivationSlot.end),clinicOwn,ownProfile.id,reactivationLocation]);
         assert.deepEqual(Object.values(scheduleStates).map(Number),[1,1,0]);
         const ownerPage=await openSession(ownerContext,ownerSession);
         await waitStatus(ownerPage,'Selecione um atendimento');
