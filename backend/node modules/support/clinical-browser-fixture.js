@@ -114,7 +114,8 @@ async function runBrowser({setup,doctor,secretary,clinicA,clinicB,clinicOwn,ap,a
                 {dia_semana:6,tipo:'descanso',inicio:'12:00',fim:'13:00'}
             ]}}
         );
-        assert.equal(gradeSaved.status(),200,'grade semanal sintética usa a API real');
+        const gradeSavedBody=await gradeSaved.json();
+        assert.equal(gradeSaved.status(),200,'grade semanal sintética usa a API real: '+JSON.stringify(gradeSavedBody));
         const convertedToInactive=await ownerContext.request.delete(
             origin+'/api/consultorio/locais/'+reactivationLocation,{headers:ownerAuth}
         );
