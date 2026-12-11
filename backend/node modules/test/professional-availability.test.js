@@ -29,6 +29,9 @@ function response() {
 function connection(execute) {
     return {
         execute: async (sql, params) => {
+            if (/FROM identidades_profissionais/.test(sql)) return [[]];
+            if (/INSERT IGNORE INTO agenda_profissional_mutex/.test(sql)) return [{ affectedRows: 1 }];
+            if (/SELECT chave FROM agenda_profissional_mutex/.test(sql)) return [[{ chave: params[0] }]];
             if (/AS vinculo_status[\s\S]*gerenciar_disponibilidade/.test(sql)) {
                 return [[{
                     papel: params[2], vinculo_status: 'ativo', usuario_status: 'ativo',
@@ -116,6 +119,15 @@ test('conversão respeita fuso da clínica e recusa horário DST inexistente ou 
     const saoPaulo = zonedLocalToUtc('2032-01-15T09:30', 'America/Sao_Paulo');
     assert.equal(saoPaulo.toISOString(), '2032-01-15T12:30:00.000Z');
     assert.equal(utcToLocal(saoPaulo, 'America/Sao_Paulo'), '2032-01-15T09:30');
+    const manaus = zonedLocalToUtc('2032-01-15T09:30', 'America/Manaus');
+    assert.equal(manaus.toISOString(), '2032-01-15T13:30:00.000Z');
+    assert.equal(utcToLocal(manaus, 'America/Manaus'), '2032-01-15T09:30');
+    const rioBranco = zonedLocalToUtc('2032-01-15T09:30', 'America/Rio_Branco');
+    assert.equal(rioBranco.toISOString(), '2032-01-15T14:30:00.000Z');
+    assert.equal(utcToLocal(rioBranco, 'America/Rio_Branco'), '2032-01-15T09:30');
+    const noronha = zonedLocalToUtc('2032-01-15T09:30', 'America/Noronha');
+    assert.equal(noronha.toISOString(), '2032-01-15T11:30:00.000Z');
+    assert.equal(utcToLocal(noronha, 'America/Noronha'), '2032-01-15T09:30');
     assert.equal(zonedLocalToUtc('2032-03-14T02:30', 'America/New_York'), null);
     assert.equal(zonedLocalToUtc('2032-11-07T01:30', 'America/New_York'), null);
     assert.equal(zonedLocalToUtc('2032-02-31T10:00', 'America/Sao_Paulo'), null);
@@ -125,7 +137,7 @@ test('atualização semanal usa tenant autenticado, preserva histórico e audita
     const executions = [];
     const db = connection(async (sql, params) => {
         executions.push({ sql, params });
-        if (/SELECT p\.id/.test(sql)) return [[{ id: 8, nome_exibicao: 'Profissional' }]];
+        if (/SELECT p\.id/.test(sql)) return [[{ id: 8, usuario_id: 4, nome_exibicao: 'Profissional' }]];
         if (/SELECT timezone FROM clinicas/.test(sql)) return [[{ timezone: 'America/Sao_Paulo' }]];
         if (/FROM consultas/.test(sql)) return [[]];
         return [{ affectedRows: 1 }];
@@ -152,7 +164,7 @@ test('atualização semanal usa tenant autenticado, preserva histórico e audita
 test('falha parcial da grade semanal realiza rollback', async (t) => {
     t.mock.method(console, 'error', () => {});
     const db = connection(async (sql) => {
-        if (/SELECT p\.id/.test(sql)) return [[{ id: 8 }]];
+        if (/SELECT p\.id/.test(sql)) return [[{ id: 8, usuario_id: 4 }]];
         if (/SELECT timezone FROM clinicas/.test(sql)) return [[{ timezone: 'America/Sao_Paulo' }]];
         if (/FROM consultas/.test(sql)) return [[]];
         if (/INSERT INTO disponibilidades_profissional/.test(sql)) throw Object.assign(new Error('falha'), { code: 'ER_TEST' });
@@ -180,7 +192,7 @@ test('permissão delegada é revalidada dentro da transação antes de qualquer 
         rollback: async () => {}, release() {},
         execute: async (sql, params) => {
             executions.push({ sql, params });
-            if (/SELECT p\.id/.test(sql)) return [[{ id: 8, nome_exibicao: 'Profissional' }]];
+            if (/SELECT p\.id/.test(sql)) return [[{ id: 8, usuario_id: 4, nome_exibicao: 'Profissional' }]];
             if (/AS vinculo_status[\s\S]*gerenciar_disponibilidade/.test(sql)) return [[]];
             throw new Error('nenhuma escrita deveria ocorrer sem a delegação atual');
         }
@@ -210,7 +222,7 @@ test('bloqueio sobreposto é recusado dentro da transação e do tenant', async 
     const executions = [];
     const db = connection(async (sql, params) => {
         executions.push({ sql, params });
-        if (/SELECT p\.id/.test(sql)) return [[{ id: 8 }]];
+        if (/SELECT p\.id/.test(sql)) return [[{ id: 8, usuario_id: 4 }]];
         if (/SELECT timezone FROM clinicas/.test(sql)) return [[{ timezone: 'America/Sao_Paulo' }]];
         if (/FROM bloqueios_profissional/.test(sql)) return [[{ id: 50 }]];
         return [{ affectedRows: 1 }];
@@ -236,7 +248,7 @@ test('bloqueio válido converte o fuso, usa tenant do token e registra auditoria
     const executions = [];
     const db = connection(async (sql, params) => {
         executions.push({ sql, params });
-        if (/SELECT p\.id/.test(sql)) return [[{ id: 8 }]];
+        if (/SELECT p\.id/.test(sql)) return [[{ id: 8, usuario_id: 4 }]];
         if (/SELECT timezone FROM clinicas/.test(sql)) return [[{ timezone: 'America/Manaus' }]];
         if (/SELECT id FROM bloqueios_profissional/.test(sql)) return [[]];
         if (/SELECT id FROM consultas/.test(sql)) return [[]];
@@ -270,7 +282,7 @@ test('bloqueio válido converte o fuso, usa tenant do token e registra auditoria
 
 test('bloqueio que cruza consulta ativa é recusado sem cancelar a reserva', async (t) => {
     const db = connection(async (sql) => {
-        if (/SELECT p\.id/.test(sql)) return [[{ id: 8 }]];
+        if (/SELECT p\.id/.test(sql)) return [[{ id: 8, usuario_id: 4 }]];
         if (/SELECT timezone FROM clinicas/.test(sql)) return [[{ timezone: 'America/Sao_Paulo' }]];
         if (/FROM bloqueios_profissional/.test(sql)) return [[]];
         if (/FROM consultas/.test(sql)) return [[{ id: 77 }]];
@@ -297,7 +309,7 @@ test('grade incompatível com consulta futura é recusada antes de desativar int
     const executions = [];
     const db = connection(async (sql) => {
         executions.push(sql);
-        if (/SELECT p\.id/.test(sql)) return [[{ id: 8 }]];
+        if (/SELECT p\.id/.test(sql)) return [[{ id: 8, usuario_id: 4 }]];
         if (/SELECT timezone FROM clinicas/.test(sql)) return [[{ timezone: 'America/Sao_Paulo' }]];
         if (/FROM consultas/.test(sql)) return [[{
             id: 77, inicio_em: '2032-01-05 12:00:00.000', fim_em: '2032-01-05 12:30:00.000'
@@ -322,7 +334,7 @@ test('consulta exige identidade, vínculo e perfil ativos da mesma clínica', as
     const executions = [];
     t.mock.method(pool, 'execute', async (sql, params) => {
         executions.push({ sql, params });
-        if (/SELECT p\.id, p\.nome_exibicao/.test(sql)) {
+        if (/SELECT p\.id, p\.usuario_id/.test(sql)) {
             assert.match(sql, /JOIN clinica_usuarios cu/);
             assert.match(sql, /cu\.papel = 'profissional'/);
             assert.match(sql, /cu\.status = 'ativo'/);

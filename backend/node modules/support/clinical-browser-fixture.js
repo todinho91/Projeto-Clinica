@@ -17,7 +17,7 @@ function mountStatic(app){
     }
     app.get('/__browser-bootstrap',(req,res)=>res.set('Cache-Control','no-store').type('html').send('<!doctype html><html lang="pt-BR"><title>Fixture sintética</title><body>Fixture</body></html>'));
 }
-async function runBrowser({setup,doctor,secretary,clinicA,clinicB,clinicOwn,ap,apB,apOwn,apOther,discardAp,password}){
+async function runBrowser({setup,doctor,secretary,clinicA,clinicB,clinicOwn,ap,apB,apOwn,apOther,discardAp,patientOwn,password}){
     const playwright=require(process.env.CLINICAL_PLAYWRIGHT_MODULE);
     const browser=await playwright.chromium.launch({headless:true});
     const artifacts=path.join(process.env.RUNNER_TEMP,'vitalis-clinical-visual');
@@ -83,7 +83,133 @@ async function runBrowser({setup,doctor,secretary,clinicA,clinicB,clinicOwn,ap,a
         const ownerAuth={Authorization:'Bearer '+ownerSession.clinic.token};
         const locations=await ownerContext.request.get(origin+'/api/consultorio/contexto',{headers:ownerAuth});
         assert.equal(locations.status(),200);
-        assert.equal((await locations.json()).locais.length,2);
+        const practiceContext=await locations.json();
+        assert.equal(practiceContext.locais.length,2);
+        const createdReactivationLocation=await ownerContext.request.post(origin+'/api/consultorio/locais',{
+            headers:ownerAuth,
+            data:{nome:'Local Sintético Reativação',endereco_linha:'Rua de Teste, 1',cidade:'Cidade Fictícia',uf:'PR',cep:'00000-000'}
+        });
+        const createdReactivationBody=await createdReactivationLocation.json();
+        assert.equal(createdReactivationLocation.status(),201,'fixture cria local isolado: '+JSON.stringify(createdReactivationBody));
+        const reactivationLocation=createdReactivationBody.id;
+        const [[ownProfile]]=await setup.execute(
+            'SELECT id FROM profissionais WHERE clinica_id=? AND usuario_id=? AND status=\'ativo\'',
+            [clinicOwn,doctor]
+        );
+        assert.ok(ownProfile);
+        let [[ownSpecialty]]=await setup.execute(
+            'SELECT especialidade_id FROM profissional_especialidades WHERE clinica_id=? AND profissional_id=? LIMIT 1',
+            [clinicOwn,ownProfile.id]
+        );
+        if(!ownSpecialty){
+            const [specialty]=await setup.execute(
+                "INSERT INTO especialidades (clinica_id,nome,status) VALUES (?,'Especialidade Sintética Browser','ativa')",
+                [clinicOwn]
+            );
+            await setup.execute(
+                'INSERT INTO profissional_especialidades (clinica_id,profissional_id,especialidade_id) VALUES (?,?,?)',
+                [clinicOwn,ownProfile.id,specialty.insertId]
+            );
+            ownSpecialty={especialidade_id:Number(specialty.insertId)};
+        }
+        assert.ok(ownSpecialty);
+        const [otherActiveAttendance]=await setup.execute(`
+            SELECT d.dia_semana,d.inicio_local,d.fim_local
+            FROM disponibilidades_profissional d
+            LEFT JOIN consultorio_locais l ON l.clinica_id=d.clinica_id AND l.id=d.consultorio_local_id
+            WHERE d.clinica_id=? AND d.profissional_id=? AND d.status='ativo' AND d.tipo='atendimento'
+              AND (d.consultorio_local_id IS NULL
+                OR (d.consultorio_local_id<>? AND l.status='ativo'))
+        `,[clinicOwn,ownProfile.id,reactivationLocation]);
+        const minute=(clock)=>Number(String(clock).slice(0,2))*60+Number(String(clock).slice(3,5));
+        const slotCandidates=[];
+        for(let day=0;day<7;day++) for(let start=0;start<=22*60;start+=2*60){
+            const end=start+120;
+            // The fixture's only far-future appointment is 2099-01-01 (Thursday).
+            // Leave a wide timezone-safe window around it for the one-time conflict check.
+            if(day===4 && start<12*60 && end>6*60) continue;
+            if(otherActiveAttendance.some(row=>Number(row.dia_semana)===day
+                && start<minute(row.fim_local) && end>minute(row.inicio_local))) continue;
+            slotCandidates.push({day,start,end});
+        }
+        assert.ok(slotCandidates.length,'fixture encontra janela semanal livre nos demais locais');
+        const reactivationSlot=slotCandidates[0];
+        const slotTime=(minutes)=>`${String(Math.floor(minutes/60)).padStart(2,'0')}:${String(minutes%60).padStart(2,'0')}`;
+        const slotDate=new Date(Date.UTC(2099,0,1));
+        slotDate.setUTCDate(slotDate.getUTCDate()+((reactivationSlot.day-slotDate.getUTCDay()+7)%7));
+        const slotDateText=slotDate.toISOString().slice(0,10);
+        const gradeSaved=await ownerContext.request.put(
+            origin+'/api/disponibilidade/profissionais/'+ownProfile.id+'/semana',
+            {headers:ownerAuth,data:{consultorio_local_id:reactivationLocation,intervalos:[
+                {dia_semana:reactivationSlot.day,tipo:'atendimento',inicio:slotTime(reactivationSlot.start),fim:slotTime(reactivationSlot.end)},
+                {dia_semana:reactivationSlot.day,tipo:'descanso',inicio:slotTime(reactivationSlot.end),fim:slotTime(reactivationSlot.end+60)}
+            ]}}
+        );
+        const gradeSavedBody=await gradeSaved.json();
+        assert.equal(gradeSaved.status(),200,'grade semanal sintética usa a API real: '+JSON.stringify(gradeSavedBody));
+        const convertedToInactive=await ownerContext.request.delete(
+            origin+'/api/consultorio/locais/'+reactivationLocation,{headers:ownerAuth}
+        );
+        assert.equal(convertedToInactive.status(),200);
+        assert.equal((await convertedToInactive.json()).deleted,false);
+        const hiddenGrade=await ownerContext.request.get(
+            origin+'/api/disponibilidade/profissionais/'+ownProfile.id+'?consultorio_local_id='+reactivationLocation,
+            {headers:ownerAuth}
+        );
+        assert.equal(hiddenGrade.status(),404,'local inativo não oferece horários');
+        const hiddenSlots=await ownerContext.request.get(origin+'/api/consultas/horarios?'+new URLSearchParams({
+            profissional_id:String(ownProfile.id),especialidade_id:String(ownSpecialty.especialidade_id),
+            consultorio_local_id:String(reactivationLocation),duracao_minutos:'30',data:slotDateText
+        }),{headers:ownerAuth});
+        assert.equal(hiddenSlots.status(),404,'cálculo de horários também rejeita local inativo');
+        const secretaryBeforeReactivation=await login(ownerContext,'secretaria@example.test',clinicOwn);
+        const secretaryStatusChange=await ownerContext.request.patch(
+            origin+'/api/consultorio/locais/'+reactivationLocation+'/status',
+            {headers:{Authorization:'Bearer '+secretaryBeforeReactivation.clinic.token},data:{status:'ativo'}}
+        );
+        assert.equal(secretaryStatusChange.status(),403,'secretária não altera o estado dos locais');
+        const directInactiveBooking=await ownerContext.request.post(origin+'/api/consultas',{
+            headers:ownerAuth,
+            data:{paciente_id:patientOwn,profissional_id:Number(ownProfile.id),
+                especialidade_id:Number(ownSpecialty.especialidade_id),
+                inicio_local:`${slotDateText}T${slotTime(reactivationSlot.start+30)}`,duracao_minutos:30,consultorio_local_id:reactivationLocation}
+        });
+        assert.equal(directInactiveBooking.status(),404,'API bloqueia reserva direta em local inativo');
+        const reactivated=await ownerContext.request.patch(
+            origin+'/api/consultorio/locais/'+reactivationLocation+'/status',
+            {headers:ownerAuth,data:{status:'ativo'}}
+        );
+        const reactivatedBody=await reactivated.json();
+        assert.equal(reactivated.status(),200,
+            'reativação mantém a grade previamente salva: '+JSON.stringify(reactivatedBody));
+        const restoredGrade=await ownerContext.request.get(
+            origin+'/api/disponibilidade/profissionais/'+ownProfile.id+'?consultorio_local_id='+reactivationLocation,
+            {headers:ownerAuth}
+        );
+        assert.equal(restoredGrade.status(),200);
+        assert.deepEqual((await restoredGrade.json()).intervalos.map(({dia_semana,tipo,inicio,fim})=>({dia_semana,tipo,inicio,fim})),[
+            {dia_semana:reactivationSlot.day,tipo:'atendimento',inicio:slotTime(reactivationSlot.start),fim:slotTime(reactivationSlot.end)},
+            {dia_semana:reactivationSlot.day,tipo:'descanso',inicio:slotTime(reactivationSlot.end),fim:slotTime(reactivationSlot.end+60)}
+        ]);
+        const cycleOff=await ownerContext.request.patch(
+            origin+'/api/consultorio/locais/'+reactivationLocation+'/status',
+            {headers:ownerAuth,data:{status:'inativo'}}
+        );
+        assert.equal(cycleOff.status(),200);
+        const cycleOn=await ownerContext.request.patch(
+            origin+'/api/consultorio/locais/'+reactivationLocation+'/status',
+            {headers:ownerAuth,data:{status:'ativo'}}
+        );
+        assert.equal(cycleOn.status(),200,'ciclos repetidos mantêm os mesmos intervalos');
+        const [[scheduleStates]]=await setup.execute(`
+            SELECT
+              SUM(status='ativo' AND tipo='atendimento' AND inicio_local=?) AS atendimento,
+              SUM(status='ativo' AND tipo='descanso' AND inicio_local=?) AS descanso,
+              SUM(status='inativo') AS removidos
+            FROM disponibilidades_profissional
+            WHERE clinica_id=? AND profissional_id=? AND consultorio_local_id=?
+        `,[slotTime(reactivationSlot.start),slotTime(reactivationSlot.end),clinicOwn,ownProfile.id,reactivationLocation]);
+        assert.deepEqual(Object.values(scheduleStates).map(Number),[1,1,0]);
         const ownerPage=await openSession(ownerContext,ownerSession);
         await waitStatus(ownerPage,'Selecione um atendimento');
         assert.equal(await ownerPage.locator('#clinical-nav a[href="prontuario-experimental.html"][aria-current="page"]').count(),1);
