@@ -28,3 +28,28 @@ h2 {
     border-bottom: 2px solid #dee2e6;
     padding-bottom: 0.5rem;
 }
+
+/* Vitalis - barras de rolagem padronizadas */
+* {
+    scrollbar-width: thin;
+    scrollbar-color: #1677ff #0a1f33;
+}
+
+::-webkit-scrollbar {
+    width: 9px;
+    height: 9px;
+}
+
+::-webkit-scrollbar-track {
+    background: #0a1f33;
+}
+
+::-webkit-scrollbar-thumb {
+    background: #1677ff;
+    border: 2px solid #0a1f33;
+    border-radius: 10px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+    background: #48a3ff;
+}
