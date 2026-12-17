@@ -234,7 +234,7 @@ test('MySQL 8 valida fluxo completo, concorrência, rollback e isolamento de con
             ...ownerRequest,
             params: { professionalId: String(ownerProfile.profissional_id) },
             body: { consultorio_local_id: locationA.body.id, intervalos: Array.from({ length: 7 }, (_, day) => ({
-                dia_semana: day, tipo: 'atendimento', inicio: '19:00', fim: '20:00'
+                dia_semana: day, tipo: 'atendimento', inicio: '08:00', fim: '18:00'
             })) }
         }, availability);
         assert.equal(availability.statusCode, 200);
@@ -719,7 +719,7 @@ test('MySQL 8 valida fluxo completo, concorrência, rollback e isolamento de con
         await controllers.availability.replaceWeeklyAvailability({
             ...ownerRequest, params: { professionalId: String(ownerProfile.profissional_id) },
             body: { consultorio_local_id: raceLocation.body.id, intervalos: Array.from({ length: 7 }, (_, day) => ({
-                dia_semana: day, tipo: 'atendimento', inicio: '08:00', fim: '18:00'
+                dia_semana: day, tipo: 'atendimento', inicio: '19:00', fim: '20:00'
             })) }
         }, raceGrade);
         assert.equal(raceGrade.statusCode, 200);
