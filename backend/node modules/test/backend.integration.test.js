@@ -30,6 +30,7 @@ async function resetTestSchema(connection) {
         'prontuario_envelopes', 'prontuario_chaves', 'prontuario_negativas',
         'prontuario_versoes', 'prontuario_registros',
         'pacientes_identificacao_administrativa',
+        'auditoria_agenda_pessoal', 'bloqueios_pessoais_profissional', 'agenda_profissional_mutex',
         'consultorio_delegacoes', 'consultorio_locais', 'consultorios_profissionais', 'identidades_profissionais',
         'bloqueios_profissional',
         'disponibilidades_profissional',

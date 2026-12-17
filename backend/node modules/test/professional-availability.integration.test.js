@@ -23,6 +23,7 @@ async function resetSchema(connection, database) {
         'prontuario_envelopes', 'prontuario_chaves', 'prontuario_negativas',
         'prontuario_versoes', 'prontuario_registros',
         'pacientes_identificacao_administrativa',
+        'auditoria_agenda_pessoal', 'bloqueios_pessoais_profissional', 'agenda_profissional_mutex',
         'consultorio_delegacoes', 'consultorio_locais', 'consultorios_profissionais', 'identidades_profissionais',
         'auditoria_plataforma', 'convites_clinica', 'bloqueios_profissional',
         'disponibilidades_profissional', 'auditoria', 'documentos_clinicos', 'consultas_historico', 'consultas',

@@ -102,6 +102,7 @@ router.post('/prontuarios/:id/descartar-rascunho', authorize('profissional'), pr
 router.get('/consultorio/contexto', authorize('profissional'), consultorioController.context);
 router.post('/consultorio/locais', authorize('profissional'), consultorioController.createLocation);
 router.put('/consultorio/locais/:id', authorize('profissional'), consultorioController.updateLocation);
+router.delete('/consultorio/locais/:id', authorize('profissional'), consultorioController.deleteLocation);
 router.patch(
     '/consultorio/locais/:id/status',
     authorize('profissional'),
@@ -251,6 +252,13 @@ router.get(
     authorize('administrador', 'secretaria', 'profissional', 'paciente'),
     consultaController.getMinhaAgenda
 );
+router.use('/consultas/agenda-pessoal', (req, res, next) => {
+    res.set({ 'Cache-Control': 'no-store, private, max-age=0', Pragma: 'no-cache' });
+    next();
+});
+router.get('/consultas/agenda-pessoal', authorize('profissional'), consultaController.personalAgenda);
+router.post('/consultas/agenda-pessoal/bloqueios', authorize('profissional'), consultaController.createPersonalBlock);
+router.patch('/consultas/agenda-pessoal/bloqueios/:id/cancelar', authorize('profissional'), consultaController.cancelPersonalBlock);
 router.put(
     '/consultas/:id/status',
     workspaceManager('administrador', 'secretaria'),

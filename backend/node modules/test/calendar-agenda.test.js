@@ -111,6 +111,7 @@ test('contexto do médico oferece somente seu perfil e revalida o vínculo na co
         if (/SELECT cu\.papel, p\.id AS profissional_id/.test(sql)) {
             return [[{ papel: 'profissional', profissional_id: 8, profissional_nome: 'Profissional Teste' }]];
         }
+        if (/FROM identidades_profissionais/.test(sql)) return [[]];
         if (/SELECT DISTINCT p\.id AS profissional_id/.test(sql)) {
             filterSql = sql; filterParams = params;
             return [[{
@@ -126,6 +127,7 @@ test('contexto do médico oferece somente seu perfil e revalida o vínculo na co
     }, res);
     assert.equal(res.statusCode, 200);
     assert.equal(res.body.professional_id, 8);
+    assert.equal(res.body.agenda_pessoal_disponivel, false);
     assert.deepEqual(res.body.profissionais, [{ id: 8, nome_exibicao: 'Profissional Teste' }]);
     assert.match(filterSql, /viewer\.usuario_id = \? AND viewer\.papel = \?/);
     assert.deepEqual(filterParams, [70, 'profissional', 11, 'profissional', 8]);
