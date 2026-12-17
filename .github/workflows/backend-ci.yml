@@ -215,7 +215,7 @@ jobs:
           retention-days: 7
 
   agenda-browser-homologation:
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'feature/vitalis-m5-03b-agenda-ui'
+    if: github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'feature/vitalis-m5-03b-agenda-ui' || github.event.pull_request.head.ref == 'feature/vitalis-m6-01a-professional-identity')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
