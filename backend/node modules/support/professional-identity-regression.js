@@ -1,8 +1,8 @@
 const assert = require('node:assert/strict');
-const tenant = require('../middleware/tenant');
-const identityOnly = require('../middleware/identityOnly');
 
 async function verifyProfessionalIdentity({ setup, controllers, operatorId, response }) {
+    const tenant = require('../middleware/tenant');
+    const identityOnly = require('../middleware/identityOnly');
     const registration = response();
     await controllers.auth.registerProfessional({ body: {
         nome: 'Psicóloga Sintética', nome_exibicao: 'Psicóloga de Teste',
