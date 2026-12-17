@@ -362,6 +362,9 @@ exports.replaceWeeklyAvailability = async (req, res) => {
         return res.status(200).json({ message: 'Disponibilidade semanal atualizada com sucesso.' });
     } catch (error) {
         if (connection) await connection.rollback().catch(() => {});
+        if (error.code === 'ER_LOCK_DEADLOCK' || error.code === 'ER_LOCK_WAIT_TIMEOUT') {
+            return res.status(409).json({ error: 'A agenda foi alterada em paralelo. Atualize os dados e tente novamente.' });
+        }
         console.error('Erro ao atualizar disponibilidade semanal:', error);
         return res.status(500).json({ error: 'Erro ao atualizar disponibilidade semanal.' });
     } finally {
