@@ -110,7 +110,7 @@ test('provisionamento cria consultório, vínculo profissional, perfil e auditor
         executions.push({ sql, params });
         if (/FROM usuarios u/.test(sql)) return [[{
             id: 7, status: 'ativo', status_verificacao: 'verificada',
-            tipo_profissional: 'Médica', conselho_tipo: 'CRM', conselho_numero: '12345'
+            profissao_codigo: 'MEDICINA', tipo_profissional: 'Médica', conselho_tipo: 'CRM', conselho_numero: '12345'
         }]];
         if (/FROM consultorios_profissionais cp/.test(sql)) return [[]];
         if (/SELECT id FROM clinicas WHERE slug/.test(sql)) return [[]];
@@ -137,7 +137,7 @@ test('falha parcial no consultório provoca rollback e não confirma transação
     const conn = connection(async (sql) => {
         if (/FROM usuarios u/.test(sql)) return [[{
             id: 7, status: 'ativo', status_verificacao: 'verificada',
-            tipo_profissional: 'Médica', conselho_tipo: 'CRM', conselho_numero: '12345'
+            profissao_codigo: 'MEDICINA', tipo_profissional: 'Médica', conselho_tipo: 'CRM', conselho_numero: '12345'
         }]];
         if (/FROM consultorios_profissionais cp/.test(sql) || /SELECT id FROM clinicas WHERE slug/.test(sql)) return [[]];
         if (/INSERT INTO clinicas/.test(sql)) return [{ insertId: 20 }];

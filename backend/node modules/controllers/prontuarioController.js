@@ -40,9 +40,9 @@ async function clinicalContext(connection, req) {
     const practice = await first(connection,
         "SELECT titular_usuario_id, status FROM consultorios_profissionais WHERE clinica_id = ? FOR UPDATE", [clinicId]);
     const identity = await first(connection,
-        "SELECT status_verificacao, conselho_tipo, conselho_numero, conselho_uf FROM identidades_profissionais " +
+        "SELECT status_verificacao, conselho_tipo, conselho_numero, conselho_uf, profissao_codigo, conselho_regional FROM identidades_profissionais " +
         "WHERE usuario_id = ? FOR UPDATE", [userId]);
-    if (identity?.status_verificacao === 'suspensa') forbidden();
+    if (identity && identity.status_verificacao !== 'verificada') forbidden();
     if (practice && (practice.status !== 'ativo' || Number(practice.titular_usuario_id) !== userId
         || identity?.status_verificacao !== 'verificada')) forbidden();
     return { clinicId, userId, professionalId: Number(profile.id), author: {
@@ -51,7 +51,8 @@ async function clinicalContext(connection, req) {
         conselho_numero: profile.conselho_numero,
         identidade_global: identity ? {
             status_verificacao: identity.status_verificacao, conselho_tipo: identity.conselho_tipo,
-            conselho_numero: identity.conselho_numero, conselho_uf: identity.conselho_uf
+            conselho_numero: identity.conselho_numero, conselho_uf: identity.conselho_uf,
+            profissao_codigo: identity.profissao_codigo, conselho_regional: identity.conselho_regional
         } : null
     } };
 }

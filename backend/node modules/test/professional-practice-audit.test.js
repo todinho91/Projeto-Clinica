@@ -86,7 +86,7 @@ test('operador é revalidado na transação e decisão profissional fica auditad
         executions.push({ sql, params });
         if (/FROM operadores_plataforma/.test(sql)) return [[{ id: 9 }]];
         if (/FROM identidades_profissionais ip/.test(sql)) return [[{
-            usuario_id: 71, status_verificacao: 'pendente', usuario_status: 'ativo'
+            usuario_id: 71, status_verificacao: 'pendente', usuario_status: 'ativo', profissao_codigo: 'MEDICINA', conselho_tipo: 'CRM', conselho_numero: '12345', conselho_uf: 'SP'
         }]];
         return [{ affectedRows: 1 }];
     });
@@ -94,7 +94,7 @@ test('operador é revalidado na transação e decisão profissional fica auditad
     const commit = t.mock.method(connection, 'commit');
     const res = response();
     await practiceController.verifyIdentity({
-        userId: 3, params: { userId: '71' }, body: { status_verificacao: 'verificada' }
+        userId: 3, params: { userId: '71' }, body: { status_verificacao: 'verificada', fonte: 'CFM_CRM', justificativa: 'Consulta sintética autorizada' }
     }, res);
     assert.equal(res.statusCode, 200);
     assert.equal(commit.mock.callCount(), 1);

@@ -66,7 +66,7 @@ test('login emite token de identidade HS256 e lista vínculos ativos', async (t)
     authenticate(req, response(), next);
     assert.equal(next.mock.callCount(), 1);
     assert.equal(req.userId, 42);
-    assert.deepEqual(req.auth, { tokenType: 'identity', clinicId: null, membershipVersion: null });
+    assert.deepEqual(req.auth, { tokenType: 'identity', authVersion: 1, clinicId: null, membershipVersion: null });
 });
 
 test('login com senha incorreta não emite token', async (t) => {

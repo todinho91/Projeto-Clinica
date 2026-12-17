@@ -76,7 +76,7 @@ async function registerAndVerifyProfessional(connection, controllers, operatorUs
         email: `profissional.${suffix}@example.test`,
         senha: `senha-profissional-${suffix}-segura`,
         tipo_profissional: 'Médico', conselho_tipo: 'CRM',
-        conselho_numero: `M3${suffix}`, conselho_uf: 'SP'
+        conselho_numero: suffix === 'a' ? '000001' : '000002', conselho_uf: 'SP'
     } }, registration);
     assert.equal(registration.statusCode, 201);
     const [[user]] = await connection.execute(
@@ -90,7 +90,7 @@ async function registerAndVerifyProfessional(connection, controllers, operatorUs
     await controllers.practice.verifyIdentity({
         userId: operatorUserId,
         params: { userId: String(user.id) },
-        body: { status_verificacao: 'verificada' }
+        body: { status_verificacao: 'verificada', fonte: 'CFM_CRM', justificativa: 'Consulta sintética autorizada' }
     }, verification);
     assert.equal(verification.statusCode, 200);
     return Number(user.id);

@@ -245,3 +245,23 @@ jobs:
           path: ${{ github.workspace }}/vitalis-agenda-screenshots/*.png
           if-no-files-found: ignore
           retention-days: 7
+
+  professional-identity-browser:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'feature/vitalis-m6-01a-professional-identity'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: "backend/node modules"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: Install isolated Playwright Chromium
+        run: |
+          npm install --prefix "$RUNNER_TEMP/vitalis-identity-browser" --no-save --package-lock=false playwright@1.56.1
+          "$RUNNER_TEMP/vitalis-identity-browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Validate synthetic professional registration
+        run: VITALIS_IDENTITY_PLAYWRIGHT_MODULE="$RUNNER_TEMP/vitalis-identity-browser/node_modules/playwright" node --test test/professional-identity-browser.test.js

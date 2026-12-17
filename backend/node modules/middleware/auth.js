@@ -31,6 +31,7 @@ module.exports = (req, res, next) => {
         req.userId = userId;
         req.auth = {
             tokenType: decoded.token_type,
+            authVersion: decoded.auth_version === undefined ? 1 : Number(decoded.auth_version),
             clinicId: decoded.clinic_id === undefined ? null : Number(decoded.clinic_id),
             membershipVersion: decoded.membership_version === undefined
                 ? null

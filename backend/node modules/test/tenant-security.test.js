@@ -108,7 +108,9 @@ test('seleção de clínica recusa vínculo de outro usuário', async (t) => {
     assert.equal(res.statusCode, 403);
 });
 
-test('listagem e seleção de clínicas exigem token de identidade', () => {
+test('listagem e seleção de clínicas exigem token de identidade', async (t) => {
+    const pool = require('../config/database');
+    t.mock.method(pool, 'execute', async () => [[{ auth_versao: 1 }]]);
     for (const path of ['/auth/clinics', '/auth/select-clinic']) {
         const route = router.stack.find((layer) => layer.route?.path === path);
         assert.ok(route);
@@ -122,7 +124,7 @@ test('listagem e seleção de clínicas exigem token de identidade', () => {
 
         const allowed = response();
         let allowedNext = false;
-        requireIdentity({auth:{tokenType:'identity'}},allowed,()=>{allowedNext=true;});
+        await requireIdentity({userId:3,auth:{tokenType:'identity',authVersion:1}},allowed,()=>{allowedNext=true;});
         assert.equal(allowedNext,true);
     }
 });

@@ -13,9 +13,9 @@ function logAuthFailure(operation, error) {
     console.error('[auth] operation_failed', { operation, code });
 }
 
-function identityToken(userId) {
+function identityToken(userId, authVersion = 1) {
     return jwt.sign(
-        { token_type: 'identity' },
+        { token_type: 'identity', auth_version: Number(authVersion) },
         jwtSecret,
         { algorithm: 'HS256', expiresIn: '8h', subject: String(userId) }
     );
@@ -45,12 +45,14 @@ async function activeClinicsForUser(executor, userId) {
         JOIN usuarios u ON u.id = cu.usuario_id
         LEFT JOIN consultorios_profissionais cp ON cp.clinica_id = c.id AND cp.status = 'ativo'
         LEFT JOIN identidades_profissionais ip ON ip.usuario_id = cp.titular_usuario_id
+        LEFT JOIN identidades_profissionais ownip ON ownip.usuario_id = cu.usuario_id
         LEFT JOIN consultorio_delegacoes cd
           ON cd.clinica_id = cu.clinica_id AND cd.clinica_usuario_id = cu.id
         WHERE cu.usuario_id = ?
           AND cu.status = 'ativo'
           AND c.status = 'ativa'
           AND u.status = 'ativo'
+          AND (cu.papel <> 'profissional' OR ownip.usuario_id IS NULL OR ownip.status_verificacao = 'verificada')
           AND (cp.clinica_id IS NULL OR cp.titular_usuario_id <> cu.usuario_id
                OR ip.status_verificacao = 'verificada')
         ORDER BY c.nome
@@ -170,10 +172,12 @@ exports.registerProfessional = async (req, res) => {
         `, [nome.trim().replace(/\s+/g, ' '), email.trim().toLowerCase(), passwordHash]);
         await connection.execute(`
             INSERT INTO identidades_profissionais (
-                usuario_id, tipo_profissional, conselho_tipo, conselho_numero, conselho_uf
-            ) VALUES (?, ?, ?, ?, ?)
+                usuario_id, tipo_profissional, conselho_tipo, conselho_numero, conselho_uf,
+                profissao_codigo, conselho_regional, nome_exibicao
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         `, [userResult.insertId, identity.professionalType, identity.councilType,
-            identity.councilNumber, identity.councilState]);
+            identity.councilNumber, identity.councilState, identity.professionCode, identity.regional,
+            identity.displayName || nome.trim().replace(/\s+/g, ' ')]);
         await connection.commit();
         return res.status(201).json({
             message: 'Conta profissional criada. Entre para acompanhar a verificação do registro.'
@@ -200,7 +204,7 @@ exports.login = async (req, res) => {
 
     try {
         const [rows] = await pool.execute(`
-            SELECT id, nome, email, senha_hash
+            SELECT id, nome, email, senha_hash, auth_versao
             FROM usuarios
             WHERE email = ? AND status = 'ativo'
             LIMIT 1
@@ -213,7 +217,7 @@ exports.login = async (req, res) => {
         const usuario = rows[0];
         const clinicas = await activeClinicsForUser(pool, usuario.id);
         return res.status(200).json({
-            token: identityToken(usuario.id),
+            token: identityToken(usuario.id, usuario.auth_versao),
             usuario: { id: Number(usuario.id), nome: usuario.nome, email: usuario.email },
             clinicas
         });
@@ -250,6 +254,7 @@ exports.selectClinic = async (req, res) => {
             JOIN usuarios u ON u.id = cu.usuario_id
             LEFT JOIN consultorios_profissionais cp ON cp.clinica_id = c.id AND cp.status = 'ativo'
             LEFT JOIN identidades_profissionais ip ON ip.usuario_id = cp.titular_usuario_id
+        LEFT JOIN identidades_profissionais ownip ON ownip.usuario_id = cu.usuario_id
             LEFT JOIN consultorio_delegacoes cd
               ON cd.clinica_id = cu.clinica_id AND cd.clinica_usuario_id = cu.id
             WHERE cu.usuario_id = ?
@@ -257,7 +262,8 @@ exports.selectClinic = async (req, res) => {
               AND cu.status = 'ativo'
               AND c.status = 'ativa'
               AND u.status = 'ativo'
-              AND (cp.clinica_id IS NULL OR cp.titular_usuario_id <> cu.usuario_id
+              AND (cu.papel <> 'profissional' OR ownip.usuario_id IS NULL OR ownip.status_verificacao = 'verificada')
+          AND (cp.clinica_id IS NULL OR cp.titular_usuario_id <> cu.usuario_id
                    OR ip.status_verificacao = 'verificada')
             LIMIT 1
         `, [req.userId, clinicId]);

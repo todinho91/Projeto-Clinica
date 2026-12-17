@@ -426,6 +426,8 @@ function setupProfessionalRegisterPage() {
                     email: document.getElementById('professional-register-email').value,
                     senha: document.getElementById('professional-register-password').value,
                     tipo_profissional: document.getElementById('professional-register-type').value,
+                    nome_exibicao: document.getElementById('professional-register-display').value,
+                    conselho_regional: document.getElementById('professional-register-regional').value,
                     conselho_tipo: document.getElementById('professional-register-council').value,
                     conselho_numero: document.getElementById('professional-register-number').value,
                     conselho_uf: document.getElementById('professional-register-state').value
@@ -468,19 +470,26 @@ async function setupProfessionalReviewPage() {
                 const title = document.createElement('strong'); title.textContent = identity.nome;
                 const email = document.createElement('span'); email.textContent = identity.email;
                 const council = document.createElement('small');
-                council.textContent = `${identity.tipo_profissional} · ${identity.conselho_tipo} ${identity.conselho_numero}/${identity.conselho_uf}`;
+                council.textContent = `${identity.tipo_profissional} · ${identity.conselho_tipo} ${identity.conselho_numero}/${identity.conselho_regional || identity.conselho_uf || 'legado'}`;
                 const actions = document.createElement('div'); actions.className = 'd-flex gap-2 flex-wrap mt-2';
+                const reason = document.createElement('input'); reason.className = 'form-control form-control-sm mt-2';
+                reason.placeholder = 'Justificativa administrativa (sem dados sensíveis)';
+                reason.maxLength = 500; reason.setAttribute('aria-label', 'Justificativa da verificação');
                 const actionButton = (label, css, nextStatus) => {
                     const button = document.createElement('button'); button.type = 'button';
                     button.className = `btn btn-sm ${css}`; button.textContent = label;
                     button.addEventListener('click', async () => {
                         const verb = nextStatus === 'verificada' ? 'verificar' : 'suspender';
-                        if (!await window.VitalisConfirm.ask(`Deseja ${verb} o registro de ${identity.nome}?`)) return;
+                        if (reason.value.trim().length < 5) {
+                            showMessage(status, 'Informe uma justificativa com pelo menos cinco caracteres.');
+                            reason.focus(); return;
+                        }
+                        if (!await window.VitalisConfirm.ask(`Confirma que consultou a fonte oficial e deseja ${verb} o registro de ${identity.nome}?`)) return;
                         button.disabled = true;
                         try {
                             const data = await apiRequest(
                                 `/plataforma/profissionais/${identity.usuario_id}/verificacao`,
-                                { method: 'PATCH', body: JSON.stringify({ status_verificacao: nextStatus }) },
+                                { method: 'PATCH', body: JSON.stringify({ status_verificacao: nextStatus, fonte: nextStatus === 'suspensa' ? 'ADMINISTRATIVA' : identity.profissao_codigo === 'PSICOLOGIA' ? 'CFP_CRP' : 'CFM_CRM', justificativa: reason.value.trim() }) },
                                 'identity'
                             );
                             showMessage(status, data.message, 'success');
@@ -495,7 +504,7 @@ async function setupProfessionalReviewPage() {
                 if (identity.status_verificacao !== 'suspensa') {
                     actionButton('Suspender', 'btn-outline-danger', 'suspensa');
                 }
-                card.append(title, email, council, actions); list.append(card);
+                card.append(title, email, council, reason, actions); list.append(card);
             });
         } catch (error) {
             showMessage(status, error.message);
@@ -613,6 +622,8 @@ async function setupProfessionalStartPage() {
             const data = await apiRequest('/profissionais/identidade', {
                 method: 'POST', body: JSON.stringify({
                     tipo_profissional: document.getElementById('identity-type').value,
+                    nome_exibicao: document.getElementById('identity-display').value,
+                    conselho_regional: document.getElementById('identity-regional').value,
                     conselho_tipo: document.getElementById('identity-council').value,
                     conselho_numero: document.getElementById('identity-number').value,
                     conselho_uf: document.getElementById('identity-state').value
@@ -4271,3 +4282,31 @@ function startVitalisSharedClock(id, timeZone) {
         element.textContent = 'Fuso indisponível';
     }
 }
+
+// Campos compartilhados do cadastro e do primeiro acesso.
+document.addEventListener('DOMContentLoaded', () => {
+    for (const prefix of ['professional-register', 'identity']) {
+        const field = document.getElementById(prefix + '-type');
+        if (!field) continue;
+        const sync = () => {
+            const psychology = field.value === 'Psicologia';
+            const medicine = field.value === 'Medicina';
+            document.getElementById(prefix + '-council').value = psychology ? 'CRP' : medicine ? 'CRM' : '';
+            const regional = document.getElementById(prefix + '-regional');
+            const state = document.getElementById(prefix + '-state');
+            document.getElementById(prefix + '-regional-wrap').hidden = !psychology;
+            document.getElementById(prefix + '-state-wrap').hidden = !medicine;
+            regional.required = psychology; regional.disabled = !psychology;
+            state.required = medicine; state.disabled = !medicine;
+            if (!psychology) regional.value = '';
+            if (!medicine) state.value = '';
+        };
+        field.addEventListener('change', () => {
+            document.getElementById(prefix + '-number').value = '';
+            document.getElementById(prefix + '-regional').value = '';
+            document.getElementById(prefix + '-state').value = '';
+            sync();
+        });
+        sync();
+    }
+});

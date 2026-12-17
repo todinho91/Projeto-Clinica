@@ -86,6 +86,7 @@ router.post(
 );
 
 router.use(tenantContext);
+router.get('/profissionais/capacidades', consultorioController.getCapabilities);
 router.use('/prontuarios', prontuarioController.recordRoleDenial);
 
 router.get('/prontuarios/capacidade', authorize('profissional'), prontuarioController.capability);
