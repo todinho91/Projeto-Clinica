@@ -290,6 +290,41 @@ exports.replaceWeeklyAvailability = async (req, res) => {
                 return res.status(404).json({ error: 'Local ativo não encontrado no consultório.' });
             }
         }
+        // Validar sobreposicao entre locais ativos.
+        if (req.tenant.isPractice && locationId
+            && intervals.some(item => item.type === 'atendimento')) {
+            const [otherIntervals] = await connection.execute(`
+                SELECT d.dia_semana,
+                       TIME_FORMAT(d.inicio_local, '%H:%i') AS inicio,
+                       TIME_FORMAT(d.fim_local, '%H:%i') AS fim
+                FROM disponibilidades_profissional d
+                LEFT JOIN consultorio_locais l
+                  ON l.clinica_id = d.clinica_id
+                 AND l.id = d.consultorio_local_id
+                WHERE d.clinica_id = ?
+                  AND d.profissional_id = ?
+                  AND d.status = 'ativo'
+                  AND d.tipo = 'atendimento'
+                  AND (d.consultorio_local_id IS NULL
+                    OR (d.consultorio_local_id <> ? AND l.status = 'ativo'))
+                FOR UPDATE
+            `, [req.tenant.clinicId, professionalId, locationId]);
+            const conflict = intervals.some(interval =>
+                interval.type === 'atendimento'
+                && otherIntervals.some(other =>
+                    interval.day === Number(other.dia_semana)
+                    && interval.startMinute < minuteOfDay(other.fim)
+                    && interval.endMinute > minuteOfDay(other.inicio)
+                )
+            );
+            if (conflict) {
+                await connection.rollback();
+                return res.status(409).json({
+                    error: 'O horário de atendimento conflita com outra unidade ativa.'
+                });
+            }
+        }
+
         const timeZone = await clinicTimeZone(connection, req.tenant.clinicId);
         const [appointments] = await connection.execute(`
             SELECT id, inicio_em, fim_em FROM consultas
