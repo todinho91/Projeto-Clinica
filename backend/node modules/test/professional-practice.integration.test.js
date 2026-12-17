@@ -7,6 +7,7 @@ const mysql = require('mysql2/promise');
 const { loadDatabaseConfig } = require('../scripts/db/config');
 const { runMigrations } = require('../scripts/db/migrator');
 const { verifyWeeklyLocationRegression } = require('../support/weekly-location-regression');
+const { verifyProfessionalIdentity } = require('../support/professional-identity-regression');
 const {
     assertPracticeDisposableDatabaseName,
     confirmPracticeTestEnvironment
@@ -800,6 +801,7 @@ test('MySQL 8 valida fluxo completo, concorrência, rollback e isolamento de con
             SELECT COUNT(*) AS total FROM pacientes WHERE clinica_id = ?
         `, [clinicB]);
         assert.equal(Number(isolatedPatients.total), 0);
+        await verifyProfessionalIdentity({ setup, controllers, operatorId: operator.userId, response });
         await verifyWeeklyLocationRegression({
             setup, config, pool, controllers, clinicId: clinicB, ownerId: ownerB,
             response, patientIdentification
