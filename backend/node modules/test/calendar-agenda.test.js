@@ -185,8 +185,9 @@ test('interface premium preserva menu, três visões, detalhes, mobile e confirm
     assert.match(setup, /window\.setInterval[\s\S]*30000/);
     assert.match(setup, /data\.consultas/);
     assert.match(setup, /item\.inicio_local/);
-    assert.match(setup, /dayAppointments\.slice\(0, 3\)/);
-    assert.match(setup, /\+ \$\{dayAppointments\.length - 3\} consultas/);
+    assert.match(setup, /const visibleLimit = view === 'month' \? 3\s*: view === 'week' \? 4/);
+    assert.match(setup, /dayAppointments\.slice\(0, visibleLimit\)/);
+    assert.match(setup, /const remaining = dayAppointments\.length - visibleLimit/);
     assert.match(setup, /vitalis-calendar-markers/);
     assert.match(setup, /openAppointment\(item\)/);
     assert.match(setup, /showSelection\(items/);
@@ -202,4 +203,24 @@ test('interface premium preserva menu, três visões, detalhes, mobile e confirm
     assert.match(css, /@media \(max-width: 767\.98px\)[\s\S]*\.vitalis-calendar-month \.vitalis-calendar-events[^}]*display: none/);
     assert.match(css, /@media \(max-width: 767\.98px\)[\s\S]*\.vitalis-calendar-month \.vitalis-calendar-markers[^}]*display: flex/);
     assert.match(css, /\.vitalis-calendar-selection-list/);
+});
+
+test('agenda, calendário e disponibilidade usam o mesmo relógio no fuso do consultório', async () => {
+    const root = path.resolve(__dirname, '..', '..', '..');
+    const main = await fs.readFile(path.join(root, 'js', 'main.js'), 'utf8');
+    const helper = main.slice(main.indexOf('function startVitalisSharedClock('));
+    for (const [page, id] of [
+        ['setupCalendarPage', 'calendar-timezone'],
+        ['setupAppointmentsPage', 'agenda-timezone'],
+        ['setupAvailabilityPage', 'disponibilidade-timezone']
+    ]) {
+        const start = main.indexOf(`async function ${page}()`);
+        const end = main.indexOf('\nasync function ', start + 1);
+        assert.ok(start >= 0 && end > start);
+        assert.match(main.slice(start, end), new RegExp(`startVitalisSharedClock\\('${id}',\\s*(?:timeZone|context\\.timezone|data\\.timezone)`));
+    }
+    assert.match(helper, /timeZone,\s*hour:/);
+    assert.match(helper, /timeZone,\s*weekday:/);
+    assert.match(helper, /timeZoneName: 'longOffset'/);
+    assert.match(helper, /window\.setInterval\(renderClock, 1000\)/);
 });
