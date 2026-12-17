@@ -6,6 +6,7 @@ const bcrypt = require('bcryptjs');
 const mysql = require('mysql2/promise');
 const { loadDatabaseConfig } = require('../scripts/db/config');
 const { runMigrations } = require('../scripts/db/migrator');
+const { verifyWeeklyLocationRegression } = require('../support/weekly-location-regression');
 const {
     assertPracticeDisposableDatabaseName,
     confirmPracticeTestEnvironment
@@ -233,7 +234,7 @@ test('MySQL 8 valida fluxo completo, concorrência, rollback e isolamento de con
             ...ownerRequest,
             params: { professionalId: String(ownerProfile.profissional_id) },
             body: { consultorio_local_id: locationA.body.id, intervalos: Array.from({ length: 7 }, (_, day) => ({
-                dia_semana: day, tipo: 'atendimento', inicio: '08:00', fim: '18:00'
+                dia_semana: day, tipo: 'atendimento', inicio: '19:00', fim: '20:00'
             })) }
         }, availability);
         assert.equal(availability.statusCode, 200);
@@ -730,7 +731,7 @@ test('MySQL 8 valida fluxo completo, concorrência, rollback e isolamento de con
             controllers.appointment.agendarConsulta({ ...ownerRequest, body: {
                 paciente_id: patient.body.id, profissional_id: ownerProfile.profissional_id,
                 especialidade_id: specialty.body.id, consultorio_local_id: raceLocation.body.id,
-                inicio_local: `${raceLocalDate}T11:00`, duracao_minutos: 30
+                inicio_local: `${raceLocalDate}T19:00`, duracao_minutos: 30
             } }, concurrentBooking),
             controllers.practice.updateLocationStatus({
                 ...ownerRequest, params: { id: String(raceLocation.body.id) },
@@ -799,6 +800,10 @@ test('MySQL 8 valida fluxo completo, concorrência, rollback e isolamento de con
             SELECT COUNT(*) AS total FROM pacientes WHERE clinica_id = ?
         `, [clinicB]);
         assert.equal(Number(isolatedPatients.total), 0);
+        await verifyWeeklyLocationRegression({
+            setup, config, pool, controllers, clinicId: clinicB, ownerId: ownerB,
+            response, patientIdentification
+        });
     } finally {
         if (originalSendInvitation) {
             require('../services/invitation-mailer').sendInvitation = originalSendInvitation;
