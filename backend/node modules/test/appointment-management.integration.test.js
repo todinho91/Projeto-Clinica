@@ -501,7 +501,12 @@ test('MySQL 8 valida concorrência, transições, rollback e isolamento da agend
             query: { data_inicio: '2032-05-10', data_fim: '2032-05-16', status: 'todos' }
         }, horizonteCalendar);
         assert.equal(horizonteCalendar.statusCode, 200);
-        assert.deepEqual(horizonteCalendar.body.consultas, []);
+        // A disputa anterior pode ser vencida por qualquer tenant. O calendário
+        // deve conter exclusivamente a reserva vencedora do próprio tenant.
+        const institutionWon = simultaneousInstitution.statusCode === 201;
+        assert.deepEqual(horizonteCalendar.body.consultas.map(item => item.id),
+            institutionWon ? [simultaneousInstitution.body.id] : []);
+        if (institutionWon) assert.equal(horizonteCalendar.body.consultas[0].paciente_id, horizontePatientId);
 
         const doctorCrossFilter = response();
         await controller.listCalendar({
@@ -535,10 +540,11 @@ test('MySQL 8 valida concorrência, transições, rollback e isolamento da agend
             (SELECT COUNT(*) FROM auditoria WHERE clinica_id = ? AND entidade_tipo = 'consulta') AS auditoria,
             (SELECT COUNT(*) FROM consultas WHERE clinica_id = ?) AS horizonte`,
         [auroraId, auroraId, auroraId, horizonteId]);
-        assert.equal(Number(evidence.consultas), 5);
-        assert.ok(Number(evidence.historico) >= 5);
-        assert.ok(Number(evidence.auditoria) >= 5);
-        assert.equal(Number(evidence.horizonte), 0);
+        const expectedAurora = institutionWon ? 4 : 5;
+        assert.equal(Number(evidence.consultas), expectedAurora);
+        assert.ok(Number(evidence.historico) >= expectedAurora);
+        assert.ok(Number(evidence.auditoria) >= expectedAurora);
+        assert.equal(Number(evidence.horizonte), institutionWon ? 1 : 0);
     } finally {
         await pool?.end();
         await setup.end();
