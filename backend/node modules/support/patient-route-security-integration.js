@@ -37,6 +37,7 @@ async function verifyPatientRoutes({db,auth,practiceId,ownerId,professionalId,sp
             VALUES (?,?,?,'atendimento','08:00','18:00')`,[institution,pro.insertId,day]);
         const patient1=await user('paciente1.56r@example.test'), patient2=await user('paciente2.56r@example.test');
         const admin=await user('admin.56r@example.test');
+        const secretaryUser=await user('secretaria-ativa.56r@example.test');
         for (const context of [
             {id:practiceId,professional:professionalId,specialty:specialtyId,location:locationId},
             {id:institution,professional:Number(pro.insertId),specialty:Number(spec.insertId)}
@@ -45,7 +46,7 @@ async function verifyPatientRoutes({db,auth,practiceId,ownerId,professionalId,sp
             const [pa]=await db.execute("INSERT INTO pacientes (clinica_id,usuario_id,nome) VALUES (?,?,'Paciente A')",[context.id,patient1]);
             const [pb]=await db.execute("INSERT INTO pacientes (clinica_id,usuario_id,nome) VALUES (?,?,'Paciente B')",[context.id,patient2]);
             const administrator=await link(context.id,admin,'administrador');
-            const secretary=context.id===practiceId ? await token(context.id,secretaryId) : await link(context.id,secretaryId,'secretaria');
+            const secretary=await link(context.id,secretaryUser,'secretaria');
             const owner=await token(context.id,ownerId);
             for (const t of [a,b]) {
                 assert.equal((await request(t,'/consultas/contexto')).status,200);
