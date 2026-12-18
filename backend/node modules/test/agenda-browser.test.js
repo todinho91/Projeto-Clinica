@@ -186,14 +186,12 @@ test('Playwright agenda multilocal: reserva, agenda pessoal e responsividade', {
     await calendar.locator('#calendar-personal-toggle').waitFor({ state: 'visible' });
     await calendar.locator('#calendar-personal-toggle').click();
     await calendar.getByText('Paciente de Teste').first().waitFor();
-    await calendar.locator('#calendar-grid .vitalis-calendar-more').waitFor();
-    assert.equal(await calendar.locator('#calendar-grid .vitalis-calendar-event').count(), 4,
-        'a grade semanal limita a quatro consultas por dia');
-    assert.equal(await calendar.locator('#calendar-grid .vitalis-calendar-more').textContent(), '+ 49 consultas');
-    await calendar.locator('#calendar-grid .vitalis-calendar-more').click();
-    await calendar.getByText('Indisponível · 12:00–13:00', { exact: true }).waitFor();
-    await calendar.getByText('Paciente da segunda página', { exact: true }).waitFor();
-    await calendar.getByText('Indisponível · 11:00–11:30', { exact: true }).waitFor();
+    assert.equal(await calendar.locator('#calendar-grid .vitalis-calendar-event').count(), 53,
+        'a linha do tempo preserva consultas e bloqueios paginados');
+    await calendar.locator('[data-calendar-date="2032-05-10"]').click();
+    await calendar.locator('#calendar-selection-list').getByText('Indisponível · 12:00–13:00', { exact: true }).waitFor();
+    await calendar.locator('#calendar-selection-list').getByText('Paciente da segunda página', { exact: true }).waitFor();
+    await calendar.locator('#calendar-selection-list').getByText('Indisponível · 11:00–11:30', { exact: true }).waitFor();
     assert.equal(await calendar.locator('#calendar-selection-list [data-consulta-id]').count(), 53,
         'paginação não duplica nem omite consultas e bloqueios');
     assert.doesNotMatch(await calendar.locator('#calendar-selection-list').textContent(), /NOME_EXTERNO_PRIVADO|CLINICA_EXTERNA_PRIVADA|ESPECIALIDADE_EXTERNA_PRIVADA|undefined/);
@@ -241,9 +239,9 @@ test('Playwright calendário: densidade diária, 54 semanais, 100 mensais e nome
     await week.goto(`${url}/calendario.html`, { waitUntil: 'domcontentloaded' });
     await week.locator('#calendar-personal-toggle').click();
     await week.waitForFunction(() => document.querySelector('#calendar-status')?.textContent.includes('54 compromisso(s)'));
-    assert.equal(await week.locator('#calendar-grid .vitalis-calendar-event').count(), 28, 'limite semanal de quatro por dia');
-    assert.equal(await week.locator('#calendar-grid .vitalis-calendar-more').count(), 7);
-    await week.locator('#calendar-grid .vitalis-calendar-more').first().click();
+    assert.equal(await week.locator('#calendar-grid .vitalis-calendar-event').count(), 54, 'linha do tempo semanal preserva todas as consultas');
+    assert.equal(await week.locator('.vitalis-calendar-timeline-date').count(), 7);
+    await week.locator('.vitalis-calendar-timeline-date').first().click();
     assert.equal(await week.locator('#calendar-selection-list [data-consulta-id]').count(), 8, 'demais consultas diárias acessíveis');
     await week.locator('#calendar-close-selection').click();
     await week.locator('[data-calendar-view="list"]').click();
@@ -293,6 +291,7 @@ test('Playwright calendário premium: detalhes, fusos e painel responsivo', { sk
             inicio_local: '2032-05-10T23:30', fim_local: '2032-05-11T00:30'
         };
         const consultas = [item,
+            { ...item, id: 705, paciente_nome: 'Paciente Sintética Diana', inicio_local: '2032-05-10T09:00', fim_local: '2032-05-10T09:50' },
             { ...item, id: 702, paciente_nome: 'Paciente Sintética Aurora', inicio_local: '2032-05-11T09:00', fim_local: '2032-05-11T09:50' },
             { ...item, id: 703, paciente_nome: 'Paciente Sintético Bento', status: 'agendada', inicio_local: '2032-05-12T10:00', fim_local: '2032-05-12T10:50' },
             { ...item, id: 704, paciente_nome: 'Paciente Sintética Clara', status: 'realizada', inicio_local: '2032-05-13T14:00', fim_local: '2032-05-13T14:50' }];
@@ -305,10 +304,19 @@ test('Playwright calendário premium: detalhes, fusos e painel responsivo', { sk
     assert.equal(await page.locator('#calendar-zone-id').textContent(), 'America/Sao_Paulo');
     for (const viewport of viewports) {
         await page.setViewportSize(viewport);
-        if (process.env.AGENDA_SCREENSHOT_DIR && [1366, 360].includes(viewport.width)) {
+        if (process.env.AGENDA_SCREENSHOT_DIR) {
             await fs.mkdir(process.env.AGENDA_SCREENSHOT_DIR, { recursive: true });
             await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
             await page.screenshot({ path: path.join(process.env.AGENDA_SCREENSHOT_DIR, `calendario-premium-${viewport.width}.png`) });
+        }
+        if (viewport.width < 1200) {
+            assert.equal(await page.locator('.vitalis-calendar-week-strip button:visible').count(), 7);
+            await page.locator('[data-calendar-strip-date="2032-05-11"]').click();
+            assert.equal(await page.locator('[data-calendar-strip-date="2032-05-11"]').getAttribute('aria-pressed'), 'true');
+            assert.equal(await page.locator('[data-consulta-id="702"]:visible').count(), 1);
+            await page.locator('[data-calendar-strip-date="2032-05-10"]').click();
+        } else {
+            assert.equal(await page.locator('.vitalis-calendar-timeline-date:visible').count(), 7);
         }
         await page.locator('#calendar-grid [data-consulta-id="701"]').click();
         const dialog = page.locator('#calendar-selection');
@@ -332,6 +340,10 @@ test('Playwright calendário premium: detalhes, fusos e painel responsivo', { sk
         await page.keyboard.press('Escape');
         assert.equal(await dialog.evaluate(el => el.open), false);
     }
+    await page.locator('#calendar-filter-toggle').click();
+    assert.equal(await page.locator('#calendar-filters').isVisible(), true);
+    await page.locator('#calendar-filter-toggle').click();
+    assert.equal(await page.locator('#calendar-filters').isVisible(), false);
     for (const view of ['day', 'month', 'list', 'week']) {
         await page.locator(`[data-calendar-view="${view}"]`).click();
         await page.locator('#calendar-grid [data-consulta-id="701"]').waitFor({ state: view === 'month' ? 'attached' : 'visible' });
@@ -354,4 +366,62 @@ test('Playwright calendário premium: detalhes, fusos e painel responsivo', { sk
         assert.equal(await rolePage.locator('#calendar-grid').count(), 1);
         await rolePage.close();
     }
+});
+
+test('Playwright calendário: falha, timeout e sessão revogada limpam a atualização em segundo plano', { skip: !chromium || process.env.AGENDA_BROWSER_TEST !== '1' }, async (t) => {
+    const { server, url } = await serve();
+    let browser;
+    let release = () => {};
+    t.after(async () => { release(); await browser?.close(); server.close(); });
+    const executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE
+        || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined);
+    browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
+    const page = await browser.newPage({ viewport: viewports[0] });
+    await page.addInitScript(() => {
+        const interval = window.setInterval.bind(window);
+        const timeout = window.setTimeout.bind(window);
+        window.setInterval = (callback, ms, ...args) => {
+            if (ms === 30000) window.__refreshCalendar = callback;
+            return interval(callback, ms, ...args);
+        };
+        window.setTimeout = (callback, ms, ...args) => timeout(callback, ms === 10000 ? 60 : ms, ...args);
+    });
+    await installCommon(page);
+    let mode = 'ok';
+    await page.route('http://localhost:3000/api/consultas/calendario?*', async route => {
+        if (mode === 'failure') return route.fulfill({ status: 403, contentType: 'application/json',
+            headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ error: 'Acesso negado.' }) });
+        if (mode === 'timeout') await new Promise(resolve => { release = resolve; });
+        try {
+            await route.fulfill({ status: 200, contentType: 'application/json',
+                headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ consultas: [{
+                    id: 701, paciente_nome: 'Paciente Sintético', profissional_nome: 'Profissional Sintético',
+                    status: 'agendada', inicio_local: '2032-05-10T09:00', fim_local: '2032-05-10T10:00'
+                }] }) });
+        } catch { /* A requisição pode ter sido abortada pelo navegador. */ }
+    });
+    await page.goto(`${url}/calendario.html`, { waitUntil: 'domcontentloaded' });
+    await page.locator('#calendar-grid [data-consulta-id="701"]').waitFor();
+    await page.locator('#calendar-grid [data-consulta-id="701"]').click();
+    mode = 'failure';
+    await page.evaluate(() => window.__refreshCalendar());
+    await page.waitForFunction(() => !document.querySelector('#calendar-grid [data-consulta-id]') && !document.querySelector('#calendar-selection').open);
+    mode = 'ok';
+    await page.locator('#calendar-today').click();
+    await page.locator('#calendar-grid [data-consulta-id="701"]').waitFor();
+    mode = 'timeout';
+    await page.evaluate(() => window.__refreshCalendar());
+    await page.waitForFunction(() => document.querySelector('#calendar-status').textContent.includes('tempo limite'));
+    assert.equal(await page.locator('#calendar-grid [data-consulta-id]').count(), 0);
+    release();
+    mode = 'ok';
+    await page.locator('#calendar-today').click();
+    await page.locator('#calendar-grid [data-consulta-id="701"]').waitFor();
+    await page.locator('#calendar-grid [data-consulta-id="701"]').click();
+    await page.evaluate(() => {
+        sessionStorage.removeItem('vitalis.clinicToken');
+        window.dispatchEvent(new Event('storage'));
+    });
+    await page.waitForFunction(() => !document.querySelector('#calendar-grid [data-consulta-id]') && !document.querySelector('#calendar-selection').open);
+    assert.equal(await page.locator('#calendar-selection-list [data-consulta-id]').count(), 0);
 });

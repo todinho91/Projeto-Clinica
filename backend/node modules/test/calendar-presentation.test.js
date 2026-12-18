@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { calendarTimeZoneName, calendarTimeRange } = require('../../../js/vitalis-client');
+const { calendarTimeZoneName, calendarTimeRange, calendarTimelineHours, calendarRequestWithTimeout } = require('../../../js/vitalis-client');
 const { utcToLocal } = require('../support/clinic-time');
 
 test('nomes de fuso preservam o identificador e possuem alternativa para outras zonas', () => {
@@ -10,6 +10,26 @@ test('nomes de fuso preservam o identificador e possuem alternativa para outras 
     assert.ok(calendarTimeZoneName('Europe/Lisbon'));
     assert.equal(calendarTimeZoneName('Zona/Invalida'), 'Zona/Invalida');
     assert.equal(calendarTimeZoneName(''), 'Fuso não informado');
+});
+
+test('linha do tempo inclui horários fora do expediente e término após meia-noite', () => {
+    assert.deepEqual(calendarTimelineHours([]), Array.from({ length: 10 }, (_, i) => i + 8));
+    const hours = calendarTimelineHours([{ inicio_local: '2032-05-10T05:15', fim_local: '2032-05-11T00:15' }]);
+    assert.equal(hours[0], 5);
+    assert.equal(hours.at(-1), 23);
+});
+
+test('atualização da agenda expira, aborta e rejeita mesmo se a operação ignorar o sinal', async () => {
+    let signal;
+    await assert.rejects(calendarRequestWithTimeout(s => {
+        signal = s; return new Promise(() => {});
+    }, { timeoutMs: 15 }), /tempo limite/);
+    assert.equal(signal.aborted, true);
+    const controller = new AbortController();
+    const pending = calendarRequestWithTimeout(() => new Promise(() => {}), { signal: controller.signal });
+    controller.abort();
+    await assert.rejects(pending, /cancelada/);
+    assert.equal(await calendarRequestWithTimeout(async () => 42), 42);
 });
 
 test('horários convertidos exibem a data de término ao atravessar meia-noite', () => {

@@ -468,6 +468,44 @@
         throw invalid();
     }
 
+    function calendarTimelineHours(items) {
+        let first = 8, last = 18;
+        for (const item of items) {
+            const start = Number(item.inicio_local?.slice(11, 13));
+            const end = Number(item.fim_local?.slice(11, 13));
+            if (!Number.isInteger(start) || start < 0 || start > 23) continue;
+            first = Math.min(first, start);
+            if (item.fim_local?.slice(0, 10) !== item.inicio_local?.slice(0, 10)) last = 24;
+            else if (Number.isInteger(end)) last = Math.max(last, Math.min(24, end + 1));
+        }
+        return Array.from({ length: last - first }, (_, index) => first + index);
+    }
+
+    async function calendarRequestWithTimeout(operation, { signal, timeoutMs = 10000 } = {}) {
+        const controller = new AbortController();
+        let timedOut = false;
+        const cancel = () => controller.abort();
+        if (signal?.aborted) cancel();
+        else signal?.addEventListener('abort', cancel, { once: true });
+        let rejectOnAbort;
+        const stopped = new Promise((_, reject) => {
+            rejectOnAbort = () => reject(new Error(timedOut
+                ? 'A atualização da agenda excedeu o tempo limite. Tente novamente.'
+                : 'Atualização da agenda cancelada.'));
+            if (controller.signal.aborted) rejectOnAbort();
+            else controller.signal.addEventListener('abort', rejectOnAbort, { once: true });
+        });
+        const timer = setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
+        try {
+            if (controller.signal.aborted) return await stopped;
+            return await Promise.race([operation(controller.signal), stopped]);
+        } finally {
+            clearTimeout(timer);
+            signal?.removeEventListener('abort', cancel);
+            controller.signal.removeEventListener('abort', rejectOnAbort);
+        }
+    }
+
     function calendarTimeZoneName(zone) {
         const names = {
             'America/Sao_Paulo': 'Brasília',
@@ -557,6 +595,8 @@
         dashboardAgenda,
         loadPersonalCalendar,
         calendarTimeZoneName,
+        calendarRequestWithTimeout,
+        calendarTimelineHours,
         calendarTimeRange,
         personalCalendarDays,
         dashboardSummary,

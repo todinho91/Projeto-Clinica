@@ -54,9 +54,9 @@
                         <button class="btn btn-outline-primary" type="button" data-calendar-view="month" aria-pressed="false">Mês</button><button class="btn btn-outline-primary" type="button" data-calendar-view="list" aria-pressed="false">Lista</button>
                     </div>
                 </div>
-                <div class="vitalis-calendar-context"><div><i class="bi bi-sliders" aria-hidden="true"></i> <span id="calendar-filter-heading">Filtros da agenda</span></div><button class="btn btn-outline-primary" id="calendar-personal-toggle" type="button" aria-pressed="false" hidden>Agenda pessoal</button></div>
+                <div class="vitalis-calendar-context"><button id="calendar-filter-toggle" class="vitalis-calendar-filter-toggle" type="button" aria-expanded="false" aria-controls="calendar-filters"><i class="bi bi-sliders" aria-hidden="true"></i> <span id="calendar-filter-heading">Filtros da agenda</span> <i class="bi bi-chevron-down" aria-hidden="true"></i></button><button class="btn btn-outline-primary" id="calendar-personal-toggle" type="button" aria-pressed="false" hidden>Agenda pessoal</button></div>
 
-                <form id="calendar-filters" class="vitalis-calendar-filters" role="search">
+                <form id="calendar-filters" class="vitalis-calendar-filters" role="search" hidden>
                     <div><label class="form-label" for="calendar-professional">Profissional</label><select class="form-select" id="calendar-professional"><option value="">Todos</option></select></div>
                     <div><label class="form-label" for="calendar-specialty">Especialidade</label><select class="form-select" id="calendar-specialty"><option value="">Todas</option></select></div>
                     <div id="calendar-location-wrap" hidden><label class="form-label" for="calendar-location">Local</label><select class="form-select" id="calendar-location"><option value="">Todos os locais</option></select></div>
@@ -69,7 +69,7 @@
                     <span class="vitalis-status vitalis-status-agendada">Agendada</span><span class="vitalis-status vitalis-status-confirmada">Confirmada</span><span class="vitalis-status vitalis-status-realizada">Realizada</span><span class="vitalis-status vitalis-status-cancelada">Cancelada</span><span class="vitalis-status vitalis-status-nao-compareceu">Não compareceu</span>
                 </div>
                 <div id="calendar-status" role="status" aria-live="polite"></div>
-                <div id="calendar-grid" class="vitalis-calendar-grid" role="grid" aria-labelledby="calendar-period-label" aria-busy="true"></div>
+                <div id="calendar-grid" class="vitalis-calendar-grid" role="region" aria-labelledby="calendar-period-label" aria-busy="true"></div>
                 <dialog id="calendar-selection" class="vitalis-calendar-selection" aria-labelledby="calendar-selection-title">
                     <div class="vitalis-calendar-selection-header"><div><p class="vitalis-eyebrow">Detalhes da agenda</p><h2 id="calendar-selection-title" tabindex="-1">Consultas selecionadas</h2></div><button class="btn btn-sm btn-outline-secondary" id="calendar-close-selection" type="button" aria-label="Fechar detalhes"><i class="bi bi-x-lg"></i></button></div>
                     <div id="calendar-selection-list" class="vitalis-calendar-selection-list"></div>

@@ -161,11 +161,12 @@ test('consulta do médico deriva seu perfil ativo e mantém defesa por usuário 
 
 test('interface premium preserva menu, três visões, detalhes, mobile e confirmação autorizada', async () => {
     const root = path.resolve(__dirname, '..', '..', '..');
-    const [page, main, css, client] = await Promise.all([
+    const [page, main, css, client, premium] = await Promise.all([
         fs.readFile(path.join(root, 'calendario.html'), 'utf8'),
         fs.readFile(path.join(root, 'js', 'main.js'), 'utf8'),
         fs.readFile(path.join(root, 'css', 'dashboard.css'), 'utf8'),
-        fs.readFile(path.join(root, 'js', 'vitalis-client.js'), 'utf8')
+        fs.readFile(path.join(root, 'js', 'vitalis-client.js'), 'utf8'),
+        fs.readFile(path.join(root, 'css', 'calendar-premium.css'), 'utf8')
     ]);
     const setup = main.slice(main.indexOf('async function setupCalendarPage()'), main.indexOf('async function setupAppointmentsPage()'));
     for (const view of ['day', 'week', 'month']) assert.match(page, new RegExp(`data-calendar-view="${view}"`));
@@ -179,13 +180,18 @@ test('interface premium preserva menu, três visões, detalhes, mobile e confirm
     assert.match(page, /href="calendario\.html" aria-current="page"/);
     assert.match(page, /id="calendar-selection"/);
     assert.match(page, /id="calendar-selection-list"/);
-    assert.match(page, /role="grid"/);
+    assert.match(page, /role="region"/);
+    assert.match(page, /id="calendar-filter-toggle"[\s\S]*aria-expanded="false"/);
     assert.match(setup, /ArrowLeft/); assert.match(setup, /ArrowRight/); assert.match(setup, /\.focus\(\)/);
     assert.match(setup, /createLatestRequestGate/);
     assert.match(setup, /window\.setInterval[\s\S]*30000/);
     assert.match(setup, /data\.consultas/);
     assert.match(setup, /item\.inicio_local/);
-    assert.match(setup, /const visibleLimit = view === 'month' \? 3\s*: view === 'week' \? 4/);
+    assert.match(setup, /function renderTimeline\(period\)/);
+    assert.match(setup, /VitalisCore\.calendarTimelineHours\(appointments\)/);
+    assert.match(setup, /vitalis-calendar-week-strip/);
+    assert.match(setup, /calendarRequestWithTimeout/);
+    assert.match(setup, /const visibleLimit = view === 'month' \? 3/);
     assert.match(setup, /dayAppointments\.slice\(0, visibleLimit\)/);
     assert.match(setup, /const remaining = dayAppointments\.length - visibleLimit/);
     assert.match(setup, /vitalis-calendar-markers/);
@@ -198,7 +204,8 @@ test('interface premium preserva menu, três visões, detalhes, mobile e confirm
     assert.match(client, /'calendario\.html': \['administrador', 'secretaria', 'profissional'\]/);
     assert.match(css, /\.vitalis-calendar-week, \.vitalis-calendar-month[^}]*repeat\(7/);
     assert.match(css, /\.vitalis-calendar-month \.vitalis-calendar-day[^}]*min-height: 112px/);
-    assert.match(css, /@media \(max-width: 991\.98px\)[\s\S]*\.vitalis-calendar-week[^}]*repeat\(2/);
+    assert.match(premium, /\.vitalis-calendar-timeline-row[^}]*repeat\(7/);
+    assert.match(premium, /@media \(max-width: 1199\.98px\)[\s\S]*vitalis-calendar-week-strip/);
     assert.match(css, /@media \(max-width: 767\.98px\)[\s\S]*\.vitalis-calendar-month[^}]*repeat\(7/);
     assert.match(css, /@media \(max-width: 767\.98px\)[\s\S]*\.vitalis-calendar-month \.vitalis-calendar-events[^}]*display: none/);
     assert.match(css, /@media \(max-width: 767\.98px\)[\s\S]*\.vitalis-calendar-month \.vitalis-calendar-markers[^}]*display: flex/);
