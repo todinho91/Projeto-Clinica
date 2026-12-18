@@ -707,6 +707,10 @@ async function setupPracticePage() {
     const clinic = requireClinicSession('consultorio.html');
     if (!clinic) return;
     applyClinicIdentity(clinic);
+    document.querySelectorAll('[data-user-name]').forEach(element => {
+        element.textContent = session.user?.nome || 'profissional';
+    });
+    renderProfessionalIdentity();
     const list = document.getElementById('practice-locations');
     const status = document.getElementById('practice-status');
     const form = document.getElementById('practice-location-form');
@@ -2124,13 +2128,7 @@ async function setupPacienteDashboard() {
     window.addEventListener('beforeunload', () => window.clearInterval(agendaRefresh), { once: true });
 }
 
-async function setupProfissionalDashboard() {
-    const clinic = requireClinicSession('dashboard-medico.html');
-    if (!clinic) return;
-    applyClinicIdentity(clinic);
-    document.querySelectorAll('[data-user-name]').forEach((element) => {
-        element.textContent = session.user?.nome || 'profissional';
-    });
+function renderProfessionalIdentity() {
     // A identificação estruturada é exibida somente para a própria sessão.
     apiRequest('/profissionais/identidade', {}, 'identity').then(identity => {
         const profession = { PSICOLOGIA: 'Psicologia', MEDICINA: 'Medicina' }[identity.profissao_codigo];
@@ -2142,6 +2140,16 @@ async function setupProfissionalDashboard() {
             element.textContent = identity.nome_exibicao;
         });
     }).catch(() => { /* Vínculos institucionais legados podem não ter identidade estruturada. */ });
+}
+
+async function setupProfissionalDashboard() {
+    const clinic = requireClinicSession('dashboard-medico.html');
+    if (!clinic) return;
+    applyClinicIdentity(clinic);
+    document.querySelectorAll('[data-user-name]').forEach((element) => {
+        element.textContent = session.user?.nome || 'profissional';
+    });
+    renderProfessionalIdentity();
     const table = document.getElementById('tabela-agenda');
     const status = document.getElementById('agenda-status');
     const refresh = document.getElementById('atualizar-agenda-medico');
