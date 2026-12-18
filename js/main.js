@@ -498,13 +498,57 @@ async function setupProfessionalReviewPage() {
                     });
                     actions.append(button);
                 };
-                if (identity.status_verificacao !== 'verificada') {
+                if (identity.profissao_codigo && identity.status_verificacao !== 'verificada') {
                     actionButton('Verificar registro', 'btn-success', 'verificada');
                 }
                 if (identity.status_verificacao !== 'suspensa') {
                     actionButton('Suspender', 'btn-outline-danger', 'suspensa');
                 }
-                card.append(title, email, council, reason, actions); list.append(card);
+                card.append(title, email, council, reason, actions);
+                if (!identity.profissao_codigo) {
+                    const form = document.createElement('form');
+                    form.className = 'd-grid gap-2 mt-2';
+                    const field = (label, name, options) => {
+                        const wrap = document.createElement('label'); wrap.textContent = label;
+                        const input = document.createElement(options ? 'select' : 'input');
+                        input.className = 'form-control'; input.name = name; input.required = true;
+                        if (options) options.forEach(value => {
+                            const option = document.createElement('option'); option.value = value;
+                            option.textContent = value || 'Selecione'; input.append(option);
+                        });
+                        wrap.append(input); form.append(wrap); return input;
+                    };
+                    const profession = field('Profissão confirmada na fonte oficial', 'tipo_profissional', ['', 'Psicologia', 'Medicina']);
+                    const jurisdiction = field('Regional CRP ou UF CRM', 'jurisdicao');
+                    const number = field('Número original do registro', 'conselho_numero');
+                    const display = field('Nome de exibição', 'nome_exibicao');
+                    display.value = identity.nome;
+                    const submit = document.createElement('button'); submit.type = 'submit';
+                    submit.className = 'btn btn-primary'; submit.textContent = 'Regularizar para revisão';
+                    form.append(submit);
+                    form.addEventListener('submit', async event => {
+                        event.preventDefault();
+                        if (reason.value.trim().length < 5) { reason.focus(); return; }
+                        if (!await window.VitalisConfirm.ask('Confirma a consulta à fonte oficial e a regularização deste registro?')) return;
+                        const psychology = profession.value === 'Psicologia';
+                        submit.disabled = true;
+                        try {
+                            await apiRequest(`/plataforma/profissionais/${identity.usuario_id}/regularizacao`, {
+                                method: 'PATCH', body: JSON.stringify({
+                                    tipo_profissional: profession.value, conselho_tipo: psychology ? 'CRP' : 'CRM',
+                                    conselho_regional: psychology ? jurisdiction.value : '',
+                                    conselho_uf: psychology ? '' : jurisdiction.value,
+                                    conselho_numero: number.value, nome_exibicao: display.value,
+                                    fonte: psychology ? 'CFP_CRP' : 'CFM_CRM', justificativa: reason.value.trim()
+                                })
+                            }, 'identity');
+                            await load();
+                            showMessage(status, 'Registro regularizado e pendente de verificação independente.', 'success');
+                        } catch (error) { showMessage(status, error.message); submit.disabled = false; }
+                    });
+                    card.append(form);
+                }
+                list.append(card);
             });
         } catch (error) {
             showMessage(status, error.message);
@@ -557,6 +601,7 @@ async function setupProfessionalStartPage() {
             verificada: 'Registro verificado',
             suspensa: 'Registro suspenso',
             ausente: 'Cadastro do registro necessário',
+            legado: 'Regularização necessária',
             erro: 'Situação indisponível'
         };
 
@@ -564,6 +609,7 @@ async function setupProfessionalStartPage() {
             pendente: 'Seu registro está aguardando análise. Após a aprovação, você poderá configurar seu consultório.',
             suspensa: 'Seu registro está suspenso. Entre em contato com o suporte do Vitalis.',
             ausente: 'Informe seu registro profissional para solicitar a verificação.',
+            legado: 'Seu registro precisa de regularização pelo operador antes de criar um consultório.',
             erro: 'Não foi possível consultar sua situação. Tente novamente.'
         };
 
@@ -574,6 +620,7 @@ async function setupProfessionalStartPage() {
             pendente: 'Disponível após a verificação',
             suspensa: 'Registro suspenso',
             ausente: 'Cadastre seu registro',
+            legado: 'Regularização necessária',
             erro: 'Situação indisponível'
         };
 
@@ -601,8 +648,8 @@ async function setupProfessionalStartPage() {
             const labels = { pendente: 'Aguardando verificação', verificada: 'Verificada', suspensa: 'Suspensa' };
             showMessage(identityStatus, `Identidade profissional: ${labels[identity.status_verificacao]}.`,
                 identity.status_verificacao === 'verificada' ? 'success' : 'info');
-            practiceForm.hidden = identity.status_verificacao !== 'verificada';
-            atualizarPrimeiroAcesso(identity.status_verificacao);
+            practiceForm.hidden = !Number(identity.pode_provisionar);
+            atualizarPrimeiroAcesso(Number(identity.requer_regularizacao) ? 'legado' : identity.status_verificacao);
         } catch (error) {
             if (error.code === 'PROFESSIONAL_IDENTITY_NOT_FOUND') {
                 atualizarPrimeiroAcesso('ausente');

@@ -39,6 +39,8 @@ test('cadastro autônomo cria somente identidade global pendente e não exige te
     const executions = [];
     const connection = transaction(async (sql, params) => {
         executions.push({ sql, params });
+        if (/SELECT id FROM identidade_registro_mutex/.test(sql)) return [[{ id: 1 }]];
+        if (/FROM identidades_profissionais WHERE conselho_tipo/.test(sql)) return [[]];
         if (/INSERT INTO usuarios/.test(sql)) return [{ insertId: 71 }];
         return [{ affectedRows: 1 }];
     });
@@ -62,6 +64,8 @@ test('cadastro autônomo cria somente identidade global pendente e não exige te
 
 test('falha na identidade desfaz a conta profissional parcial', async (t) => {
     const connection = transaction(async (sql) => {
+        if (/SELECT id FROM identidade_registro_mutex/.test(sql)) return [[{ id: 1 }]];
+        if (/FROM identidades_profissionais WHERE conselho_tipo/.test(sql)) return [[]];
         if (/INSERT INTO usuarios/.test(sql)) return [{ insertId: 71 }];
         throw Object.assign(new Error('fixture privada'), { code: 'ER_TEST_FAILURE' });
     });

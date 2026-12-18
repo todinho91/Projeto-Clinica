@@ -1,13 +1,11 @@
 const pool = require('../config/database');
+const { validIdentitySession } = require('../support/session-version');
 module.exports = async function identityOnly(req, res, next) {
     if (req.auth?.tokenType !== 'identity') {
         return res.status(403).json({ error: 'Use um token de identidade para gerenciar ou selecionar clínicas.' });
     }
     try {
-        const [rows] = await pool.execute(
-            "SELECT auth_versao FROM usuarios WHERE id=? AND status='ativo'", [req.userId]
-        );
-        if (!rows[0] || Number(rows[0].auth_versao) !== req.auth.authVersion) {
+        if (!await validIdentitySession(pool, req.userId, req.auth.authVersion)) {
             return res.status(401).json({ error: 'Sessão revogada. Entre novamente.' });
         }
         return next();

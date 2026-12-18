@@ -1,5 +1,6 @@
 const pool = require('../config/database');
-const { professionalIdentity, professionalCapabilities } = require('../support/professional-identity');
+const { professionalIdentity, professionalCapabilities, lockAndCheckRegistration } = require('../support/professional-identity');
+const { revokeProfessionalSessions } = require('../support/session-version');
 const { acquireProfessionalAgendaMutex } = require('../support/agenda-mutex');
 const { utcToLocal } = require('../support/clinic-time');
 
@@ -152,7 +153,11 @@ exports.getIdentity = async (req, res) => {
     try {
         const [rows] = await pool.execute(`
             SELECT tipo_profissional, conselho_tipo, conselho_numero, conselho_uf, profissao_codigo,
-                   conselho_regional, nome_exibicao, status_verificacao, verificado_em
+                   conselho_regional, nome_exibicao, status_verificacao, verificado_em,
+                   (profissao_codigo IS NULL) AS requer_regularizacao,
+                   (profissao_codigo IS NOT NULL AND status_verificacao='verificada'
+                    AND NOT EXISTS (SELECT 1 FROM consultorios_profissionais cp
+                      WHERE cp.titular_usuario_id=identidades_profissionais.usuario_id)) AS pode_provisionar
             FROM identidades_profissionais WHERE usuario_id = ? LIMIT 1
         `, [req.userId]);
         return rows[0]
@@ -179,6 +184,7 @@ exports.getCapabilities = async (req, res) => {
             verification: identity?.status_verificacao,
             role: req.tenant?.role,
             owner: req.tenant?.isPracticeOwner === true,
+            legacyExistingOwner: req.tenant?.isPracticeOwner === true,
             activeLink: Boolean(req.tenant)
         });
         return res.status(200).json({
@@ -196,26 +202,94 @@ exports.getCapabilities = async (req, res) => {
 exports.createIdentity = async (req, res) => {
     const payload = professionalIdentity(req.body);
     if (!payload) return res.status(400).json({ error: 'Dados profissionais inválidos.' });
+    let connection;
     try {
-        const [result] = await pool.execute(`
+        connection = await pool.getConnection();
+        await connection.beginTransaction();
+        if (!await lockAndCheckRegistration(connection, payload)) {
+            await connection.rollback();
+            return res.status(409).json({ error: 'Registro profissional já cadastrado.' });
+        }
+        await connection.execute(`
             INSERT INTO identidades_profissionais (
                 usuario_id, tipo_profissional, conselho_tipo, conselho_numero, conselho_uf,
-                profissao_codigo, conselho_regional, nome_exibicao
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        `, [req.userId, payload.professionalType, payload.councilType,
-            payload.councilNumber, payload.councilState, payload.professionCode, payload.regional, payload.displayName]);
-        return res.status(201).json({
-            id: Number(result.insertId || req.userId),
-            status_verificacao: 'pendente',
-            message: 'Identidade profissional enviada para verificação.'
-        });
+                profissao_codigo, conselho_regional, nome_exibicao,
+                registro_jurisdicao, registro_chave, registro_original
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `, [req.userId, payload.professionalType, payload.councilType, payload.councilNumber,
+            payload.councilState, payload.professionCode, payload.regional, payload.displayName,
+            payload.jurisdiction, payload.registrationKey, payload.originalNumber]);
+        await connection.commit();
+        return res.status(201).json({ id: req.userId, status_verificacao: 'pendente',
+            message: 'Identidade profissional enviada para verificação.' });
     } catch (error) {
-        if (error.code === 'ER_DUP_ENTRY') {
-            return res.status(409).json({ error: 'A identidade ou o registro profissional já está cadastrado.' });
-        }
+        if (connection) await connection.rollback().catch(() => {});
+        if (error.code === 'ER_DUP_ENTRY' || error.code === 'ER_LOCK_DEADLOCK')
+            return res.status(409).json({ error: 'Identidade ou registro profissional já cadastrado. Tente novamente.' });
         logFailure('identity_create', error);
         return res.status(500).json({ error: 'Erro ao cadastrar identidade profissional.' });
-    }
+    } finally { connection?.release(); }
+};
+
+exports.regularizeIdentity = async (req, res) => {
+    const userId = positiveId(req.params.userId);
+    const payload = professionalIdentity(req.body);
+    const source = req.body?.fonte;
+    const reason = typeof req.body?.justificativa === 'string' ? req.body.justificativa.trim() : '';
+    const expected = payload?.councilType === 'CRP' ? 'CFP_CRP' : 'CFM_CRM';
+    if (!userId || !payload || source !== expected || reason.length < 5 || reason.length > 500)
+        return res.status(400).json({ error: 'Informe identidade, fonte oficial e justificativa.' });
+    if (Number(req.userId) === userId)
+        return res.status(403).json({ error: 'A própria identidade não pode ser regularizada.' });
+    let connection;
+    try {
+        connection = await pool.getConnection();
+        await connection.beginTransaction();
+        const operatorId = await platformOperator(connection, req.userId, true);
+        if (!operatorId) {
+            await connection.rollback();
+            return res.status(403).json({ error: 'Operação restrita à plataforma.' });
+        }
+        await connection.execute('SELECT id FROM usuarios WHERE id=? FOR UPDATE', [userId]);
+        if (!await lockAndCheckRegistration(connection, payload, userId)) {
+            await connection.rollback();
+            return res.status(409).json({ error: 'Registro profissional já cadastrado.' });
+        }
+        const [rows] = await connection.execute(
+            'SELECT * FROM identidades_profissionais WHERE usuario_id=? FOR UPDATE', [userId]);
+        const previous = rows[0];
+        if (!previous || previous.profissao_codigo !== null) {
+            await connection.rollback();
+            return res.status(409).json({ error: 'Identidade legada não disponível para regularização.' });
+        }
+        await connection.execute(`
+            UPDATE identidades_profissionais SET tipo_profissional=?, conselho_tipo=?, conselho_numero=?,
+              conselho_uf=?, profissao_codigo=?, conselho_regional=?, nome_exibicao=?,
+              registro_jurisdicao=?, registro_chave=?, registro_original=?, status_verificacao='pendente',
+              verificado_por_operador_id=NULL, verificado_em=NULL WHERE usuario_id=?
+        `, [payload.professionalType, payload.councilType, payload.councilNumber, payload.councilState,
+            payload.professionCode, payload.regional, payload.displayName, payload.jurisdiction,
+            payload.registrationKey, payload.originalNumber, userId]);
+        await revokeProfessionalSessions(connection, userId);
+        await connection.execute(`
+            INSERT INTO auditoria_plataforma
+              (operador_plataforma_id, acao, entidade_tipo, entidade_id, metadados)
+            VALUES (?, 'identidade_profissional_regularizada', 'usuario', ?, ?)
+        `, [operatorId, userId, JSON.stringify({ anterior: {
+            tipo_profissional: previous.tipo_profissional, conselho_tipo: previous.conselho_tipo,
+            conselho_numero: previous.conselho_numero, conselho_uf: previous.conselho_uf,
+            status_verificacao: previous.status_verificacao
+        }, profissao_codigo: payload.professionCode, conselho_tipo: payload.councilType,
+        registro_original: payload.originalNumber, jurisdicao: payload.jurisdiction, fonte: source, justificativa: reason })]);
+        await connection.commit();
+        return res.status(200).json({ message: 'Identidade regularizada e pendente de verificação independente.' });
+    } catch (error) {
+        if (connection) await connection.rollback().catch(() => {});
+        if (['ER_DUP_ENTRY','ER_LOCK_DEADLOCK','ER_LOCK_WAIT_TIMEOUT'].includes(error.code))
+            return res.status(409).json({ error: 'Conflito de registro profissional. Tente novamente.' });
+        logFailure('identity_regularize', error);
+        return res.status(500).json({ error: 'Erro ao regularizar identidade.' });
+    } finally { connection?.release(); }
 };
 
 exports.verifyIdentity = async (req, res) => {
@@ -280,11 +354,8 @@ exports.verifyIdentity = async (req, res) => {
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `, [userId, operatorId, nextStatus, identity.profissao_codigo, identity.conselho_tipo,
             identity.conselho_numero, identity.conselho_uf, identity.conselho_regional, source, reason]);
-        if (nextStatus === 'suspensa') {
-            await connection.execute('UPDATE usuarios SET auth_versao=auth_versao+1 WHERE id=?', [userId]);
-            await connection.execute(`
-                UPDATE clinica_usuarios SET sessao_versao=sessao_versao+1 WHERE usuario_id=?
-            `, [userId]);
+        if (nextStatus === 'suspensa' || identity.status_verificacao === 'suspensa') {
+            await revokeProfessionalSessions(connection, userId);
         }
         await connection.execute(`
             INSERT INTO auditoria_plataforma (
@@ -348,7 +419,7 @@ exports.provision = async (req, res) => {
             WHERE u.id = ? FOR UPDATE
         `, [req.userId]);
         const identity = users[0];
-        if (!identity || identity.status !== 'ativo' || !professionalCapabilities({
+        if (!identity || !identity.profissao_codigo || identity.status !== 'ativo' || !professionalCapabilities({
             professionCode: identity.profissao_codigo, verification: identity.status_verificacao,
             role: 'profissional', owner: true, activeLink: true
         }).managePractice) {

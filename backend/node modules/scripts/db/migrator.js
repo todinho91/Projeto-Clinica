@@ -179,10 +179,10 @@ async function runMigrations({ connection, migrationsDir, logger = console }) {
                     SELECT
                       (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()
                         AND ((TABLE_NAME='identidades_profissionais' AND COLUMN_NAME IN
-                          ('profissao_codigo','conselho_regional','nome_exibicao'))
+                          ('profissao_codigo','conselho_regional','nome_exibicao','registro_jurisdicao','registro_chave','registro_original'))
                           OR (TABLE_NAME='usuarios' AND COLUMN_NAME='auth_versao'))) AS colunas,
                       (SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()
-                        AND TABLE_NAME='verificacoes_identidade_profissional') AS tabelas
+                        AND TABLE_NAME IN ('verificacoes_identidade_profissional','identidade_registro_mutex')) AS tabelas
                 `);
                 if (Number(state.colunas) || Number(state.tabelas)) {
                     throw new Error('MIGRATION_020_PARTIAL: examine o schema e o backup antes de retomar.');

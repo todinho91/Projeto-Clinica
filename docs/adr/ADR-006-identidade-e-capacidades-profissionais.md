@@ -29,3 +29,25 @@ Cadastro oficial: https://cadastro.cfp.org.br/
 CFM: https://portal.cfm.org.br/busca-medicos
 
 Sem título de especialista ou e-Psi como requisito geral. RQE, documentação clínica específica, KMS comercial e conformidade jurídica exigem etapas próprias.
+
+## Revisão 56.2-R
+
+Tokens de identidade sem versão são tratados como versão 1 somente enquanto a conta
+mantiver essa versão. Suspensão, regularização e reativação invalidam sessões
+anteriores. A seleção de clínica e o aceite autenticado revalidam a versão sob
+trava na transação. Convites de contas ainda bloqueadas para ativação mantêm o fluxo próprio.
+
+A regularização de legado exige operador diferente do titular, fonte oficial e
+justificativa. O registro anterior permanece na auditoria e o novo fica pendente
+de verificação independente. Uma inscrição por usuário é admitida no piloto.
+Inscrições secundárias exigirão entidade própria, jurisdição e histórico.
+
+A chave compara conselho, jurisdição e número textual. Zeros, separadores e
+sufixos são preservados. Somente prefixos explícitos do conselho e da jurisdição
+correspondente são removidos para comparação. Legados sem regional confiável
+bloqueiam colisões ambíguas até revisão. A trava transacional serializa cadastros
+e regularizações concorrentes. Nenhuma capacidade clínica comercial é liberada.
+
+A migration 020 ainda não integrada acrescenta as chaves e a trava. O executor
+recusa DDL parcial sem intervenção documentada. Migrations 001–019 permanecem
+inalteradas.

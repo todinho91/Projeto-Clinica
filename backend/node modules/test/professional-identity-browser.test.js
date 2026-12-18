@@ -48,3 +48,130 @@ test('cadastro profissional alterna CRP e CRM em desktop e celular', { skip: !en
         await new Promise(resolve => server.close(resolve));
     }
 });
+
+test('fluxo integrado de identidade, revisão e revogação no MySQL 8 sintético', { skip: !enabled, timeout: 180000 }, async () => {
+    assert.equal(process.env.GITHUB_ACTIONS, 'true');
+    const mysql = require('mysql2/promise');
+    const { randomBytes } = require('node:crypto');
+    const bcrypt = require('bcryptjs');
+    const { loadDatabaseConfig } = require('../scripts/db/config');
+    const { confirmPracticeTestEnvironment } = require('../support/mysql-test-safety');
+    const { runMigrations } = require('../scripts/db/migrator');
+    const config = loadDatabaseConfig(process.env, 'TEST_DB_');
+    assert.equal(config.database, 'vitalis_consultorios_identity_ci_test');
+    const db = await mysql.createConnection(config);
+    let api, web, browser, pool;
+    const listen = (server, port) => new Promise((resolve,reject) => {
+        server.once('error',reject); server.listen(port,'127.0.0.1',resolve);
+    });
+    const close = server => server && new Promise(resolve => server.close(resolve));
+    try {
+        await confirmPracticeTestEnvironment(db,config.database);
+        const [[state]] = await db.query('SELECT COUNT(*) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()');
+        assert.equal(Number(state.n),0,'schema deve estar vazio');
+        Object.assign(process.env, { DB_HOST:config.host, DB_PORT:String(config.port), DB_USER:config.user,
+            DB_PASSWORD:config.password, DB_DATABASE:config.database, JWT_SECRET:randomBytes(32).toString('hex'),
+            MAIL_PROVIDER:'disabled', APP_PUBLIC_ORIGIN:'http://127.0.0.1:5500',
+            PATIENT_CPF_ENCRYPTION_KEY:randomBytes(32).toString('base64'),
+            PATIENT_CPF_INDEX_KEY:randomBytes(32).toString('base64'), PATIENT_CPF_KEY_ID:'identity-browser-synthetic' });
+        await runMigrations({connection:db,migrationsDir:path.resolve(__dirname,'../../database/migrations'),logger:{info(){}}});
+        const password = 'senha-sintetica-56r';
+        const hash = await bcrypt.hash(password,4);
+        const [operator] = await db.execute("INSERT INTO usuarios (nome,email,senha_hash,status,motivo_bloqueio) VALUES (?,?,?,'ativo','nenhum')",
+            ['Operador Sintético','operador.browser@example.test',hash]);
+        await db.execute("INSERT INTO operadores_plataforma (usuario_id,status) VALUES (?,'ativo')",[operator.insertId]);
+        const [legacy] = await db.execute("INSERT INTO usuarios (nome,email,senha_hash,status,motivo_bloqueio) VALUES (?,?,?,'ativo','nenhum')",
+            ['Legado Sintético','legado.browser@example.test',hash]);
+        await db.execute("INSERT INTO identidades_profissionais (usuario_id,tipo_profissional,conselho_tipo,conselho_numero,conselho_uf,status_verificacao) VALUES (?,'Psicologia','CRP','008888','PR','suspensa')",[legacy.insertId]);
+        pool = require('../config/database');
+        api = http.createServer(require('../server')); await listen(api,3000);
+        const root = path.resolve(__dirname,'../../..');
+        const express = require('express'); const staticApp = express();
+        staticApp.use(express.static(root, { dotfiles:'deny' }));
+        web = http.createServer(staticApp); await listen(web,5500);
+        const { chromium } = require(process.env.VITALIS_IDENTITY_PLAYWRIGHT_MODULE);
+        browser = await chromium.launch({headless:true});
+        const base = 'http://127.0.0.1:5500';
+        async function login(page,email) {
+            await page.goto(base+'/login.html'); await page.fill('#email',email);
+            await page.fill('#senha',password); await page.click('#login-form button[type=submit]');
+        }
+        for (const [viewport,profession,jurisdiction,number,email] of [
+            [{width:1366,height:768},'Psicologia','08','000321','psicologia.browser@example.test'],
+            [{width:360,height:800},'Medicina','SP','123456','medicina.browser@example.test']
+        ]) {
+            const context = await browser.newContext({viewport});
+            try {
+                const page = await context.newPage();
+                await page.goto(base+'/cadastro-profissional.html');
+                await page.fill('#professional-register-name','Profissional Sintético');
+                await page.fill('#professional-register-display','Profissional Sintético');
+                await page.fill('#professional-register-email',email);
+                await page.fill('#professional-register-password',password);
+                await page.selectOption('#professional-register-type',profession);
+                await page.fill('#professional-register-number',number);
+                if (profession==='Psicologia') await page.selectOption('#professional-register-regional',jurisdiction);
+                else await page.fill('#professional-register-state',jurisdiction);
+                const submitted = page.waitForResponse(r=>r.request().method()==='POST' && r.url().includes('/auth/'));
+                await page.click('#professional-register-form button[type=submit]');
+                assert.equal((await submitted).status(),201);
+                await page.waitForURL('**/login.html');
+                await login(page,email); await page.waitForURL('**/vitalis-profissional.html');
+                await page.getByText('Aguardando verificação', {exact:false}).first().waitFor();
+                assert.equal(await page.locator('#practice-provision-form').isVisible(),false);
+                const operatorContext = await browser.newContext({viewport});
+                try {
+                    const review = await operatorContext.newPage();
+                    await login(review,'operador.browser@example.test');
+                    await review.waitForURL('**/select-clinic.html');
+                    await review.goto(base+'/verificacao-profissionais.html');
+                    const card = review.locator('article').filter({hasText:email});
+                    await card.waitFor();
+                    await card.getByLabel('Justificativa da verificação').fill('Consulta sintética oficial');
+                    await card.getByRole('button',{name:'Verificar registro'}).click();
+                    await review.getByRole('button',{name:'Confirmar',exact:true}).click();
+                    await card.waitFor({state:'detached'});
+                    await page.reload(); await page.locator('#practice-provision-form').waitFor();
+                    await page.fill('#practice-name','Consultório '+profession);
+                    await page.fill('#practice-display-name','Profissional Sintético');
+                    await page.locator('#practice-provision-form button[type=submit]').click();
+                    await page.getByRole('button',{name:'Confirmar',exact:true}).click();
+                    await page.waitForURL('**/select-clinic.html');
+                    await review.selectOption('#professional-review-filter','verificada');
+                    const verified = review.locator('article').filter({hasText:email});
+                    await verified.waitFor(); await verified.getByLabel('Justificativa da verificação').fill('Suspensão sintética');
+                    await verified.getByRole('button',{name:'Suspender'}).click();
+                    await review.getByRole('button',{name:'Confirmar',exact:true}).click();
+                    await verified.waitFor({state:'detached'});
+                    await review.selectOption('#professional-review-filter','suspensa');
+                    const suspended = review.locator('article').filter({hasText:email});
+                    await suspended.waitFor(); await suspended.getByLabel('Justificativa da verificação').fill('Reativação sintética');
+                    await suspended.getByRole('button',{name:'Verificar registro'}).click();
+                    await review.getByRole('button',{name:'Confirmar',exact:true}).click();
+                    await suspended.waitFor({state:'detached'});
+                    await login(page,email); await page.waitForURL('**/dashboard-medico.html');
+                    await page.getByText('Profissional Sintético',{exact:false}).first().waitFor();
+                    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+                } finally { await operatorContext.close(); }
+            } finally { await context.close(); }
+        }
+        const context = await browser.newContext();
+        try {
+            const review = await context.newPage(); await login(review,'operador.browser@example.test');
+            await review.waitForURL('**/select-clinic.html'); await review.goto(base+'/verificacao-profissionais.html');
+            await review.selectOption('#professional-review-filter','suspensa');
+            const card = review.locator('article').filter({hasText:'legado.browser@example.test'});
+            await card.waitFor(); assert.equal(await card.getByRole('button',{name:'Verificar registro'}).count(),0);
+            await card.getByLabel('Justificativa da verificação').fill('Consulta sintética oficial');
+            await card.locator('[name=tipo_profissional]').selectOption('Psicologia');
+            await card.locator('[name=jurisdicao]').fill('09');
+            await card.locator('[name=conselho_numero]').fill('008888');
+            await card.getByRole('button',{name:'Regularizar para revisão'}).click();
+            await review.getByRole('button',{name:'Confirmar',exact:true}).click();
+            await card.waitFor({state:'detached'});
+        } finally { await context.close(); }
+    } finally {
+        await browser?.close(); await close(web); await close(api);
+        await pool?.end(); await db.end();
+    }
+});

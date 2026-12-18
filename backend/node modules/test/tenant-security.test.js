@@ -96,13 +96,15 @@ test('token forjado para outra clínica é rejeitado sem vínculo ativo', async 
 
 test('seleção de clínica recusa vínculo de outro usuário', async (t) => {
     let params;
-    t.mock.method(pool, 'execute', async (sql, values) => {
-        params = values;
-        return [[]];
-    });
+    t.mock.method(pool, 'getConnection', async () => ({
+        beginTransaction: async () => {}, commit: async () => {}, rollback: async () => {}, release() {},
+        execute: async (sql, values) => {
+            if (/SELECT auth_versao FROM usuarios/.test(sql)) return [[{ auth_versao: 1 }]];
+            params = values; return [[]];
+        }
+    }));
     const res = response();
-
-    await selectClinic({ userId: 3, body: { clinica_id: 22 } }, res);
+    await selectClinic({ userId: 3, auth: { authVersion: 1 }, body: { clinica_id: 22 } }, res);
 
     assert.deepEqual(params, [3, 22]);
     assert.equal(res.statusCode, 403);

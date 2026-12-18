@@ -248,6 +248,25 @@ jobs:
 
   professional-identity-browser:
     if: github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'feature/vitalis-m6-01a-professional-identity'
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: vitalis-ci-root-password
+          MYSQL_DATABASE: vitalis_consultorios_identity_ci_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pvitalis-ci-root-password"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
+    env:
+      TEST_DB_HOST: 127.0.0.1
+      TEST_DB_PORT: 3306
+      TEST_DB_USER: root
+      TEST_DB_PASSWORD: vitalis-ci-root-password
+      TEST_DB_DATABASE: vitalis_consultorios_identity_ci_test
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:

@@ -7,6 +7,7 @@ const mysql = require('mysql2/promise');
 const { loadDatabaseConfig } = require('../scripts/db/config');
 const { runMigrations } = require('../scripts/db/migrator');
 const { verifyWeeklyLocationRegression } = require('../support/weekly-location-regression');
+const { verifyIdentityUpgrade, verifyIdentitySecurity } = require('../support/identity-security-integration');
 const { verifyProfessionalIdentity } = require('../support/professional-identity-regression');
 const {
     assertPracticeDisposableDatabaseName,
@@ -116,7 +117,7 @@ test('MySQL 8 valida fluxo completo, concorrência, rollback e isolamento de con
     let originalSendInvitation;
     try {
         await resetSchema(setup, config.database);
-        await runMigrations({ connection: setup, migrationsDir, logger: { info() {} } });
+        const legacyUserId = await verifyIdentityUpgrade(setup, migrationsDir);
         pool = require('../config/database');
         const invitationMailer = require('../services/invitation-mailer');
         let capturedInvitationToken = null;
@@ -140,6 +141,7 @@ test('MySQL 8 valida fluxo completo, concorrência, rollback e isolamento de con
             team: require('../controllers/equipeController')
         };
         const operator = await createOperator(setup, 'm3');
+        await verifyIdentitySecurity({connection:setup, controllers, operatorUserId:operator.userId, legacyUserId});
         const ownerA = await registerAndVerifyProfessional(
             setup, controllers, operator.userId, 'a'
         );
