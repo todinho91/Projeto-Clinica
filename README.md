@@ -34,6 +34,21 @@ O prontuário experimental mantém versões, autoria, auditoria e proteção cri
 - `scripts/` — procedimentos auxiliares de homologação.
 - `.github/workflows/` — integração contínua.
 
+## Homologação isolada preferencial
+
+O procedimento `scripts/vitalis-homologar-56-2r.sh` prepara um laboratório sintético em diretório temporário exclusivo e cria um banco novo. Ele exige Git, Node.js 22, npm, MySQL 8 local, cliente `mysql`, `ss`, `curl` e Python 3. As portas TCP 3000 e 5500 devem estar livres. O MySQL deve aceitar conexão TCP em `127.0.0.1` e o usuário informado deve poder criar o novo banco. Informe a porta local do MySQL quando solicitado.
+
+Na raiz de um clone, selecione o SHA completo a homologar. Exemplo para a base integrada da etapa 56.2
+
+```bash
+git clone https://github.com/todinho91/Projeto-Clinica.git vitalis-laboratorio-56-2r &&
+cd vitalis-laboratorio-56-2r &&
+git checkout --detach 1f00cee239855a1e1807d697bc716feeae96f1ea &&
+bash scripts/vitalis-homologar-56-2r.sh 1f00cee239855a1e1807d697bc716feeae96f1ea
+```
+
+O script confere o SHA, cria um banco com nome exclusivo e verifica a conexão antes da migration. A API e o servidor web escutam em `127.0.0.1`. Abra `http://127.0.0.1:5500/login.html`. O script informa o diretório com logs, evidências e acesso dos operadores sintéticos. O arquivo de acesso contém senha local e deve permanecer privado. Ao encerrar com Ctrl+C, o banco e os arquivos são preservados para inspeção. Não reutilize bancos existentes.
+
 ## Desenvolvimento local isolado
 
 Pré-requisitos
@@ -47,10 +62,16 @@ Na raiz do clone, instale as dependências e prepare a configuração local:
 ```bash
 cd "backend/node modules"
 npm ci
-cp .env.example .env
+if [ ! -e .env ] && [ ! -L .env ]; then
+  (umask 077; set -C; cat .env.example > .env)
+else
+  echo '.env já existe; arquivo preservado.'
+fi
 ```
 
-Edite apenas o `.env` local. Configure `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_DATABASE`, `JWT_SECRET` (ao menos 32 bytes), `PORT` e as chaves locais de CPF indicadas no exemplo. Configure origens explícitas em `CORS_ORIGINS` e `APP_PUBLIC_ORIGIN`. Para seed sintético, configure `SEED_PASSWORD` localmente. Nunca versione credenciais ou reutilize bancos de homologação existentes.
+Edite apenas o `.env` local. Para homologação isolada, configure `HOST=127.0.0.1`, `DB_HOST=127.0.0.1`, `MAIL_PROVIDER=disabled`, `CORS_ORIGINS=http://127.0.0.1:5500` e `APP_PUBLIC_ORIGIN=http://127.0.0.1:5500`. Configure também `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_DATABASE`, `JWT_SECRET` (ao menos 32 bytes), `PORT` e as chaves locais de CPF indicadas no exemplo. Para seed sintético, configure `SEED_PASSWORD` localmente. Nunca versione credenciais ou reutilize bancos de homologação existentes.
+
+### Procedimento manual avançado
 
 **Somente em um banco novo e descartável**, criado e conferido pelo operador para dados sintéticos, a partir do diretório do backend:
 
@@ -96,7 +117,7 @@ Para homologação visual, use um ambiente isolado com dados fictícios e confir
 
 ## Créditos
 
-Projeto mantido por João Paulo Gabriel da Silva ([todinho91](https://github.com/todinho91)). O histórico de contribuições está disponível nos commits do repositório.
+Projeto mantido por [todinho91](https://github.com/todinho91). O histórico de contribuições está disponível nos commits do repositório.
 
 ## Documentação contínua
 

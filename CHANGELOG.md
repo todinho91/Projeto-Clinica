@@ -29,12 +29,13 @@ Histórico das entregas integradas ao repositório. A ordem segue as integraçõ
 - Consultório próprio, locais, especialidades, indicadores e secretaria opcional.
 - Migrations 016–018 introduzem registros versionados, criptografia e eventos criptográficos. O uso clínico comercial permanece bloqueado.
 
-### Pacientes e segurança — PRs #69 a #71
+### Pacientes e segurança — PRs #63 e #69 a #71
 
-- Identificação administrativa de pacientes e prevenção de duplicidades, com tratamento de contato compartilhado.
+- PR #63 — prevenção de duplicidades de pacientes.
+- PRs #69 a #71 — identificação administrativa e tratamento de contato compartilhado.
 - Restrição do acesso clínico por vínculo e papel, com isolamento entre clínicas.
 
-### Agenda e confirmação — PRs #61, #63 a #65
+### Agenda e confirmação — PRs #61, #64 e #65
 
 - Agendamento, calendário, confirmação e fluxos de pacientes.
 - As integrações e revisões posteriores ampliaram a segurança e a agenda multilocal.
