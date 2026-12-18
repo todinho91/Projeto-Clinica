@@ -468,6 +468,42 @@
         throw invalid();
     }
 
+    function calendarTimeZoneName(zone) {
+        const names = {
+            'America/Sao_Paulo': 'Brasília',
+            'America/Fortaleza': 'Fortaleza',
+            'America/Recife': 'Recife',
+            'America/Bahia': 'Salvador',
+            'America/Belem': 'Belém',
+            'America/Manaus': 'Manaus',
+            'America/Cuiaba': 'Cuiabá',
+            'America/Campo_Grande': 'Campo Grande',
+            'America/Porto_Velho': 'Porto Velho',
+            'America/Boa_Vista': 'Boa Vista',
+            'America/Rio_Branco': 'Rio Branco',
+            'America/Eirunepe': 'Eirunepé',
+            'America/Noronha': 'Fernando de Noronha'
+        };
+        if (!zone) return 'Fuso não informado';
+        if (names[zone]) return names[zone];
+        try {
+            return new Intl.DateTimeFormat('pt-BR', {
+                timeZone: zone, timeZoneName: 'long'
+            }).formatToParts(new Date()).find(part => part.type === 'timeZoneName')?.value || zone;
+        } catch { return zone; }
+    }
+
+    // The API already converts both instants to the active calendar timezone.
+    function calendarTimeRange(start, end) {
+        if (!start || !end) return 'Horário não informado';
+        const startTime = start.slice(11, 16);
+        const endTime = end.slice(11, 16);
+        if (start.slice(0, 10) === end.slice(0, 10)) return `${startTime}–${endTime}`;
+        const [year, month, day] = end.slice(0, 10).split('-');
+        const date = `${day}/${month}${year !== start.slice(0, 4) ? '/' + year : ''}`;
+        return `${startTime}–${endTime} (dia ${date})`;
+    }
+
     function personalCalendarDays(items, dates) {
         return items.flatMap(item => {
             if (!item.bloqueio_pessoal) return [item];
@@ -520,6 +556,8 @@
         dashboardForRole,
         dashboardAgenda,
         loadPersonalCalendar,
+        calendarTimeZoneName,
+        calendarTimeRange,
         personalCalendarDays,
         dashboardSummary,
         practiceDashboardSummary,

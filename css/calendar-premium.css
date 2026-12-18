@@ -1,0 +1,133 @@
+/* Calendar presentation stays scoped to the calendar page. */
+.vitalis-calendar-page {
+    --cal-ink: #16334e;
+    --cal-muted: #526b80;
+    --cal-line: #d9e6f1;
+    --cal-accent: #176edb;
+    --cal-soft: #edf6ff;
+}
+.vitalis-calendar-page *, .vitalis-calendar-page *::before, .vitalis-calendar-page *::after { box-sizing: border-box; }
+.vitalis-calendar-page .vitalis-main { max-width: 1680px; }
+.vitalis-calendar-page .vitalis-welcome { margin-bottom: 1.35rem; }
+.vitalis-calendar-page .vitalis-welcome h1 { letter-spacing: -.035em; }
+.vitalis-calendar-page .vitalis-timezone-note {
+    background: #fff; border-color: var(--cal-line);
+    box-shadow: 0 5px 18px rgb(28 67 104 / 5%);
+}
+.vitalis-calendar-page .vitalis-timezone-note.vitalis-shared-clock {
+    padding: .7rem 1rem; gap: .1rem .65rem;
+}
+.vitalis-calendar-page #calendar-timezone ~ .vitalis-shared-clock-detail + .vitalis-shared-clock-detail { display: none; }
+.vitalis-calendar-page .vitalis-shared-clock-time { font-size: 1.35rem; }
+.vitalis-calendar-page #calendar-zone-name { grid-column: 2; color: var(--cal-ink); font-weight: 700; }
+.vitalis-calendar-page #calendar-zone-id { grid-column: 2; color: var(--cal-muted); overflow-wrap: anywhere; }
+.vitalis-calendar-page .vitalis-calendar-panel {
+    container-type: inline-size;
+    padding: clamp(.85rem, 2vw, 1.65rem);
+    border-color: var(--cal-line); border-radius: 22px;
+}
+.vitalis-calendar-page .vitalis-calendar-toolbar {
+    padding-bottom: 1.15rem; margin-bottom: 1rem; border-bottom: 1px solid var(--cal-line);
+}
+.vitalis-calendar-page .vitalis-calendar-toolbar h2 { font-weight: 750; letter-spacing: -.025em; border: 0; padding: 0; text-transform: none; }
+.vitalis-calendar-page .vitalis-calendar-navigation .btn,
+.vitalis-calendar-page .vitalis-calendar-views .btn { min-height: 42px; font-weight: 650; }
+.vitalis-calendar-page .vitalis-calendar-navigation .btn { border-radius: 11px; }
+.vitalis-calendar-page .vitalis-calendar-views { padding: 3px; border: 1px solid var(--cal-line); border-radius: 12px; background: #f1f6fb; }
+.vitalis-calendar-page .vitalis-calendar-views .btn {
+    color: var(--cal-muted); border: 0; border-radius: 8px; padding: .45rem .85rem;
+}
+.vitalis-calendar-page .vitalis-calendar-views .btn[aria-pressed="true"] {
+    color: #fff; background: var(--cal-accent); box-shadow: 0 2px 6px rgb(23 110 219 / 22%);
+}
+.vitalis-calendar-context {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: .5rem; margin-bottom: .7rem; color: var(--cal-ink); font-weight: 700;
+}
+.vitalis-calendar-context i { color: var(--cal-accent); margin-right: .3rem; }
+.vitalis-calendar-page .vitalis-calendar-filters {
+    grid-template-columns: repeat(4, minmax(0, 1fr)) auto auto;
+    padding: .9rem; background: #f5f9fd; border: 1px solid var(--cal-line); border-radius: 14px;
+}
+.vitalis-calendar-page .vitalis-calendar-filters[hidden] { display: none !important; }
+.vitalis-calendar-page .vitalis-calendar-filters .form-label { color: var(--cal-muted); font-size: .78rem; font-weight: 700; }
+.vitalis-calendar-page .vitalis-calendar-filters .form-select { min-width: 0; border-color: var(--cal-line); border-radius: 9px; }
+.vitalis-calendar-page .vitalis-calendar-legend { border: 0; gap: .5rem; }
+.vitalis-calendar-page #calendar-status { font-size: .8rem; margin-top: .35rem !important; }
+.vitalis-calendar-page #calendar-grid { border-color: var(--cal-line); border-radius: 15px; }
+.vitalis-calendar-page #calendar-grid .vitalis-calendar-day { background: #fff; padding: .65rem; }
+.vitalis-calendar-page #calendar-grid .vitalis-calendar-day.is-today { background: #f5faff; }
+.vitalis-calendar-page #calendar-grid .vitalis-calendar-day.is-outside { background: #f4f7fa; }
+.vitalis-calendar-page #calendar-grid:is(.vitalis-calendar-week, .vitalis-calendar-day) .vitalis-calendar-day > h3 {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .35rem;
+    padding-bottom: .5rem; border-bottom: 1px solid var(--cal-line);
+}
+.vitalis-calendar-day-count {
+    color: var(--cal-muted); background: var(--cal-soft); border-radius: 999px;
+    padding: .2rem .45rem; font-size: .65rem; font-weight: 650;
+}
+.vitalis-calendar-page .vitalis-calendar-weekday { background: #edf5fc; color: #44627c; letter-spacing: .07em; }
+.vitalis-calendar-page #calendar-grid .vitalis-calendar-event {
+    position: relative; min-width: 0; border-radius: 11px;
+    box-shadow: 0 2px 5px rgb(26 65 100 / 5%); transition: box-shadow .15s ease, border-color .15s ease;
+}
+.vitalis-calendar-page #calendar-grid .vitalis-calendar-event:hover { box-shadow: 0 4px 12px rgb(26 65 100 / 13%); }
+.vitalis-calendar-page #calendar-grid .vitalis-calendar-event:focus-visible,
+.vitalis-calendar-page button:focus-visible { outline: 3px solid #247bea; outline-offset: 2px; }
+.vitalis-calendar-page #calendar-grid .vitalis-calendar-event strong { color: var(--cal-accent); font-variant-numeric: tabular-nums; }
+.vitalis-calendar-page #calendar-grid .vitalis-calendar-event > span:not(.vitalis-status) {
+    color: var(--cal-ink); font-weight: 700; overflow-wrap: anywhere;
+}
+.vitalis-calendar-page #calendar-grid .vitalis-calendar-location { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.vitalis-calendar-page #calendar-grid .vitalis-calendar-event > .vitalis-status { width: fit-content; }
+.vitalis-calendar-page #calendar-grid .vitalis-calendar-more { border: 1px solid var(--cal-line); border-radius: 8px; color: var(--cal-accent); }
+.vitalis-calendar-page #calendar-grid .vitalis-calendar-list-day { border: 1px solid var(--cal-line); border-radius: 16px; padding: 1rem; }
+.vitalis-calendar-page #calendar-grid .vitalis-calendar-list-date { color: var(--cal-ink); font-size: 1rem; font-weight: 750; }
+.vitalis-calendar-page #calendar-grid:is(.vitalis-calendar-list, .vitalis-calendar-day) .vitalis-calendar-event { padding: .9rem; }
+.vitalis-calendar-page #calendar-grid.vitalis-calendar-month .vitalis-calendar-event.is-compact {
+    display: grid; grid-template-columns: minmax(0, 1fr); gap: .15rem; padding: .35rem;
+}
+.vitalis-calendar-page #calendar-grid.vitalis-calendar-month .vitalis-calendar-event.is-compact .vitalis-status { display: none; }
+.vitalis-calendar-page #calendar-grid.vitalis-calendar-month .vitalis-calendar-event.is-compact .vitalis-calendar-location { font-size: .58rem !important; }
+.vitalis-calendar-page dialog.vitalis-calendar-selection {
+    position: fixed; inset: 0 0 0 auto; margin: 0; width: min(470px, 100vw);
+    max-width: 100vw; height: 100dvh; max-height: 100dvh; padding: 1.5rem;
+    border: 0; border-left: 1px solid var(--cal-line); border-radius: 20px 0 0 20px;
+    background: #f6faff; color: var(--cal-ink); box-shadow: -12px 0 40px rgb(16 42 67 / 18%);
+    overflow: auto;
+}
+.vitalis-calendar-page dialog.vitalis-calendar-selection:not([open]) { display: none; }
+.vitalis-calendar-page dialog::backdrop { background: rgb(16 42 67 / 40%); }
+.vitalis-calendar-page .vitalis-calendar-selection-header { align-items: start; padding-bottom: 1rem; border-bottom: 1px solid var(--cal-line); }
+.vitalis-calendar-page .vitalis-calendar-selection-header h2 { font-size: 1.35rem; text-transform: none; }
+.vitalis-calendar-page #calendar-selection-title:focus { outline: none; }
+.vitalis-calendar-page .vitalis-calendar-selection-list { grid-template-columns: minmax(0, 1fr); }
+.vitalis-calendar-page .vitalis-calendar-detail { border-radius: 14px; padding: 1rem; }
+.vitalis-calendar-page .vitalis-calendar-detail h3 { font-size: 1.1rem; }
+.vitalis-calendar-page .vitalis-calendar-detail-period strong { color: var(--cal-accent); font-variant-numeric: tabular-nums; }
+@container (max-width: 1150px) {
+    #calendar-grid.vitalis-calendar-week { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    #calendar-grid.vitalis-calendar-week .vitalis-calendar-weekday { display: none; }
+    #calendar-grid.vitalis-calendar-week .vitalis-calendar-day { min-height: 110px; }
+}
+@container (max-width: 640px) {
+    #calendar-grid.vitalis-calendar-week { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .vitalis-calendar-filters { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+    #calendar-grid.vitalis-calendar-month .vitalis-calendar-day { min-height: 55px; padding: .2rem; }
+    #calendar-grid.vitalis-calendar-month .vitalis-calendar-events { display: none; }
+    #calendar-grid.vitalis-calendar-month .vitalis-calendar-markers { display: flex; }
+}
+@container (max-width: 420px) {
+    #calendar-grid.vitalis-calendar-week { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 767.98px) {
+    .vitalis-calendar-page dialog.vitalis-calendar-selection {
+        inset: auto 0 0; width: 100vw; height: auto; max-height: 85dvh;
+        border: 0; border-radius: 22px 22px 0 0; padding: 1rem 1rem max(1rem, env(safe-area-inset-bottom));
+        box-shadow: 0 -10px 35px rgb(16 42 67 / 18%);
+    }
+    .vitalis-calendar-page .vitalis-calendar-views .btn { padding-inline: .25rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .vitalis-calendar-page #calendar-grid .vitalis-calendar-event { transition: none; }
+}

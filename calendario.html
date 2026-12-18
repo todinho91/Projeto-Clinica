@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
     <link rel="stylesheet" href="css/style.css">
     <link rel="stylesheet" href="css/dashboard.css">
+    <link rel="stylesheet" href="css/calendar-premium.css">
 </head>
 <body class="vitalis-dashboard-body vitalis-calendar-page">
     <aside class="offcanvas-lg offcanvas-start vitalis-sidebar" tabindex="-1" id="vitalis-sidebar" aria-labelledby="sidebar-title">
@@ -36,12 +37,12 @@
         <main class="vitalis-main">
             <section class="vitalis-welcome" aria-labelledby="calendar-title">
                 <div><p class="vitalis-eyebrow">Organização da agenda</p><h1 id="calendar-title">Calendário de atendimentos</h1><p id="calendar-description">Visualização autorizada da agenda da clínica ativa.</p></div>
-                <span class="vitalis-timezone-note"><i class="bi bi-globe-americas"></i><span data-workspace-copy data-clinic-text="Fuso da clínica" data-practice-text="Fuso do consultório">Fuso da clínica</span><strong id="calendar-timezone">—</strong></span>
+                <div class="vitalis-timezone-note"><i class="bi bi-globe-americas" aria-hidden="true"></i><span data-workspace-copy data-clinic-text="Fuso da clínica" data-practice-text="Fuso do consultório">Fuso da clínica</span><strong id="calendar-timezone">—</strong><small id="calendar-zone-name"></small><small id="calendar-zone-id"></small></div>
             </section>
 
             <section class="vitalis-panel vitalis-calendar-panel" aria-labelledby="calendar-period-label">
                 <div class="vitalis-calendar-toolbar">
-                    <div class="vitalis-calendar-navigation" aria-label="Navegação entre períodos"><button class="btn btn-outline-primary" id="calendar-personal-toggle" type="button" aria-pressed="false" hidden>Agenda pessoal</button>
+                    <div class="vitalis-calendar-navigation" aria-label="Navegação entre períodos">
                         <button class="btn btn-outline-secondary" id="calendar-previous" type="button" aria-label="Período anterior"><i class="bi bi-chevron-left"></i></button>
                         <button class="btn btn-outline-primary" id="calendar-today" type="button">Hoje</button>
                         <button class="btn btn-outline-secondary" id="calendar-next" type="button" aria-label="Próximo período"><i class="bi bi-chevron-right"></i></button>
@@ -53,6 +54,7 @@
                         <button class="btn btn-outline-primary" type="button" data-calendar-view="month" aria-pressed="false">Mês</button><button class="btn btn-outline-primary" type="button" data-calendar-view="list" aria-pressed="false">Lista</button>
                     </div>
                 </div>
+                <div class="vitalis-calendar-context"><div><i class="bi bi-sliders" aria-hidden="true"></i> <span id="calendar-filter-heading">Filtros da agenda</span></div><button class="btn btn-outline-primary" id="calendar-personal-toggle" type="button" aria-pressed="false" hidden>Agenda pessoal</button></div>
 
                 <form id="calendar-filters" class="vitalis-calendar-filters" role="search">
                     <div><label class="form-label" for="calendar-professional">Profissional</label><select class="form-select" id="calendar-professional"><option value="">Todos</option></select></div>
@@ -68,10 +70,10 @@
                 </div>
                 <div id="calendar-status" role="status" aria-live="polite"></div>
                 <div id="calendar-grid" class="vitalis-calendar-grid" role="grid" aria-labelledby="calendar-period-label" aria-busy="true"></div>
-                <section id="calendar-selection" class="vitalis-calendar-selection" aria-labelledby="calendar-selection-title" hidden>
+                <dialog id="calendar-selection" class="vitalis-calendar-selection" aria-labelledby="calendar-selection-title">
                     <div class="vitalis-calendar-selection-header"><div><p class="vitalis-eyebrow">Detalhes da agenda</p><h2 id="calendar-selection-title" tabindex="-1">Consultas selecionadas</h2></div><button class="btn btn-sm btn-outline-secondary" id="calendar-close-selection" type="button" aria-label="Fechar detalhes"><i class="bi bi-x-lg"></i></button></div>
                     <div id="calendar-selection-list" class="vitalis-calendar-selection-list"></div>
-                </section>
+                </dialog>
                 <p class="vitalis-privacy-note"><i class="bi bi-shield-check"></i> <span id="calendar-privacy-note">A agenda exibe somente consultas autorizadas da clínica ativa. Abrir o WhatsApp prepara a mensagem, sem afirmar envio ou entrega.</span></p>
             </section>
         </main>

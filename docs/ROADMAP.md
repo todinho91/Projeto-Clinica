@@ -23,7 +23,7 @@ O roadmap descreve o estado observado na master após a PR #85. A classificaçã
 ## Em planejamento
 
 1. Consolidar o Vitalis Profissional para médicos e psicólogos.
-2. Modernizar a apresentação visual do calendário e apresentar nomes de fuso amigáveis em português, mantendo o fuso real do consultório.
+2. Calendário modernizado na etapa 56-UX-A, com nomes de fuso amigáveis e identificador IANA preservado. Aguardando auditoria e homologação visual antes da integração.
 3. Desenvolver o financeiro do profissional, incluindo recebimentos, despesas, estornos, caixa e relatórios por local, separado do faturamento SaaS.
 4. Evoluir capacidades clínicas específicas por profissão após definição dos requisitos de segurança e guarda.
 5. Expandir o Vitalis Clínica e avaliar aplicativos profissionais e de pacientes com contratos de autorização próprios.

@@ -65,14 +65,31 @@ function syntheticAppointments(scenario) {
     }));
 }
 
-async function installCommon(page, scenario = null) {
-    await page.addInitScript(() => {
+async function installCommon(page, scenario = null, workspace = null) {
+    const assets = process.env.VITALIS_BROWSER_ASSETS;
+    if (assets) {
+        const files = {
+            '/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css': ['bootstrap/dist/css/bootstrap.min.css', 'text/css'],
+            '/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js': ['bootstrap/dist/js/bootstrap.bundle.min.js', 'text/javascript'],
+            '/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css': ['bootstrap-icons/font/bootstrap-icons.min.css', 'text/css'],
+            '/npm/bootstrap-icons@1.11.3/font/fonts/bootstrap-icons.woff2': ['bootstrap-icons/font/fonts/bootstrap-icons.woff2', 'font/woff2'],
+            '/npm/bootstrap-icons@1.11.3/font/fonts/bootstrap-icons.woff': ['bootstrap-icons/font/fonts/bootstrap-icons.woff', 'font/woff']
+        };
+        await page.route('https://cdn.jsdelivr.net/npm/**', async route => {
+            const file = files[new URL(route.request().url()).pathname];
+            if (!file) return route.abort();
+            return route.fulfill({ contentType: file[1], headers: { 'access-control-allow-origin': '*' },
+                body: await fs.readFile(path.join(assets, file[0])) });
+        });
+    }
+    await page.addInitScript((workspace) => {
+        const clinic = workspace || { id: 41, nome: 'Consultório Sintético', papel: 'profissional', tipo_contexto: 'consultorio', titular: true };
         sessionStorage.setItem('vitalis.identityToken', 'synthetic-identity-token');
         sessionStorage.setItem('vitalis.clinicToken', 'synthetic-clinic-token');
         sessionStorage.setItem('vitalis.user', JSON.stringify({ nome: 'Médica Sintética' }));
-        sessionStorage.setItem('vitalis.clinics', JSON.stringify([{ id: 41, nome: 'Consultório Sintético', papel: 'profissional', tipo_contexto: 'consultorio', titular: true }]));
-        sessionStorage.setItem('vitalis.activeClinic', JSON.stringify({ id: 41, nome: 'Consultório Sintético', papel: 'profissional', tipo_contexto: 'consultorio', titular: true }));
-    });
+        sessionStorage.setItem('vitalis.clinics', JSON.stringify([clinic]));
+        sessionStorage.setItem('vitalis.activeClinic', JSON.stringify(clinic));
+    }, workspace);
     await page.route('http://localhost:3000/api/**', async (route) => {
         if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET,POST,PATCH,PUT,OPTIONS', 'access-control-allow-headers': 'Authorization,Content-Type' } });
         const url = new URL(route.request().url());
@@ -228,6 +245,7 @@ test('Playwright calendário: densidade diária, 54 semanais, 100 mensais e nome
     assert.equal(await week.locator('#calendar-grid .vitalis-calendar-more').count(), 7);
     await week.locator('#calendar-grid .vitalis-calendar-more').first().click();
     assert.equal(await week.locator('#calendar-selection-list [data-consulta-id]').count(), 8, 'demais consultas diárias acessíveis');
+    await week.locator('#calendar-close-selection').click();
     await week.locator('[data-calendar-view="list"]').click();
     await week.waitForFunction(() => document.querySelector('#calendar-grid.vitalis-calendar-list .vitalis-calendar-event'));
     assert.equal(await week.locator('#calendar-grid .vitalis-calendar-list-day').count(), 7, 'lista agrupada por data sem repetir cabeçalhos');
@@ -247,6 +265,7 @@ test('Playwright calendário: densidade diária, 54 semanais, 100 mensais e nome
     assert.equal(await month.locator('#calendar-grid .vitalis-calendar-more').count(), 25);
     await month.locator('#calendar-grid .vitalis-calendar-more').first().click();
     assert.equal(await month.locator('#calendar-selection-list [data-consulta-id]').count(), 4, 'consultas ocultas na célula mensal acessíveis');
+    await month.locator('#calendar-close-selection').click();
     const dates = await month.locator('#calendar-grid .vitalis-calendar-list-day').count();
     assert.equal(dates, 0, 'grade mensal mantém células, não grupos da lista');
     for (const width of [1366, 1024, 390, 360]) {
@@ -255,4 +274,84 @@ test('Playwright calendário: densidade diária, 54 semanais, 100 mensais e nome
         assert.ok(dimensions.document <= dimensions.viewport + 1, `overflow mensal com 100 consultas em ${width}px: ${JSON.stringify(dimensions)}`);
     }
     await month.screenshot({ path: path.join(output, 'agenda-mes-100-mobile-360.png'), fullPage: true });
+});
+
+test('Playwright calendário premium: detalhes, fusos e painel responsivo', { skip: !chromium || process.env.AGENDA_BROWSER_TEST !== '1' }, async (t) => {
+    const { server, url } = await serve();
+    let browser;
+    t.after(async () => { await browser?.close(); server.close(); });
+    const executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE
+        || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined);
+    browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
+    const page = await browser.newPage({ viewport: viewports[0] });
+    await installCommon(page);
+    await page.route('http://localhost:3000/api/consultas/calendario?*', async route => {
+        const item = {
+            id: 701, clinica_id: 41, paciente_nome: 'Paciente Sintético Noturno',
+            profissional_nome: 'Dra. Sintética', especialidade_nome: 'Psicologia',
+            consultorio_local_id: 4, local_nome: 'Unidade Centro', status: 'confirmada', versao: 1,
+            inicio_local: '2032-05-10T23:30', fim_local: '2032-05-11T00:30'
+        };
+        const consultas = [item,
+            { ...item, id: 702, paciente_nome: 'Paciente Sintética Aurora', inicio_local: '2032-05-11T09:00', fim_local: '2032-05-11T09:50' },
+            { ...item, id: 703, paciente_nome: 'Paciente Sintético Bento', status: 'agendada', inicio_local: '2032-05-12T10:00', fim_local: '2032-05-12T10:50' },
+            { ...item, id: 704, paciente_nome: 'Paciente Sintética Clara', status: 'realizada', inicio_local: '2032-05-13T14:00', fim_local: '2032-05-13T14:50' }];
+        return route.fulfill({ status: 200, contentType: 'application/json',
+            headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ consultas }) });
+    });
+    await page.goto(`${url}/calendario.html`, { waitUntil: 'domcontentloaded' });
+    await page.locator('#calendar-grid [data-consulta-id="701"]').waitFor();
+    assert.equal(await page.locator('#calendar-zone-name').textContent(), 'Brasília');
+    assert.equal(await page.locator('#calendar-zone-id').textContent(), 'America/Sao_Paulo');
+    for (const viewport of viewports) {
+        await page.setViewportSize(viewport);
+        if (process.env.AGENDA_SCREENSHOT_DIR && [1366, 360].includes(viewport.width)) {
+            await fs.mkdir(process.env.AGENDA_SCREENSHOT_DIR, { recursive: true });
+            await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+            await page.screenshot({ path: path.join(process.env.AGENDA_SCREENSHOT_DIR, `calendario-premium-${viewport.width}.png`) });
+        }
+        await page.locator('#calendar-grid [data-consulta-id="701"]').click();
+        const dialog = page.locator('#calendar-selection');
+        assert.equal(await dialog.evaluate(el => el.open), true);
+        assert.match(await dialog.textContent(), /23:30–00:30 \(dia 11\/05\)/);
+        const geometry = await dialog.evaluate(el => {
+            const rect = el.getBoundingClientRect();
+            return { width: rect.width, bottom: rect.bottom, right: rect.right, viewport: innerWidth,
+                height: innerHeight, document: document.documentElement.scrollWidth,
+                position: getComputedStyle(el).position, cssWidth: getComputedStyle(el).width,
+                cssLoaded: Boolean(document.querySelector('link[href="css/calendar-premium.css"]')?.sheet) };
+        });
+        assert.ok(geometry.document <= geometry.viewport + 1, JSON.stringify(geometry));
+        assert.ok(geometry.right <= geometry.viewport + 1 && geometry.bottom <= geometry.height + 1, JSON.stringify(geometry));
+        if (viewport.width <= 390) assert.ok(geometry.width >= viewport.width - 1);
+        else assert.ok(geometry.width <= 471);
+        if (process.env.AGENDA_SCREENSHOT_DIR && [1366, 360].includes(viewport.width)) {
+            await fs.mkdir(process.env.AGENDA_SCREENSHOT_DIR, { recursive: true });
+            await page.screenshot({ path: path.join(process.env.AGENDA_SCREENSHOT_DIR, `calendario-premium-detalhes-${viewport.width}.png`) });
+        }
+        await page.keyboard.press('Escape');
+        assert.equal(await dialog.evaluate(el => el.open), false);
+    }
+    for (const view of ['day', 'month', 'list', 'week']) {
+        await page.locator(`[data-calendar-view="${view}"]`).click();
+        await page.locator('#calendar-grid [data-consulta-id="701"]').waitFor({ state: view === 'month' ? 'attached' : 'visible' });
+        if (view === 'month') {
+            await page.locator('[data-calendar-date="2032-05-10"]').click();
+            assert.equal(await page.locator('#calendar-selection').evaluate(el => el.open), true);
+            await page.locator('#calendar-close-selection').click();
+        }
+    }
+    for (const workspace of [
+        { id: 41, nome: 'Psicologia Sintética', papel: 'profissional', tipo_contexto: 'consultorio', titular: true, profissao: 'PSICOLOGIA' },
+        { id: 42, nome: 'Medicina Sintética', papel: 'profissional', tipo_contexto: 'consultorio', titular: true, profissao: 'MEDICINA' },
+        { id: 43, nome: 'Clínica Sintética', papel: 'secretaria', tipo_contexto: 'clinica', titular: false }
+    ]) {
+        const rolePage = await browser.newPage({ viewport: { width: 390, height: 844 } });
+        await installCommon(rolePage, null, workspace);
+        await rolePage.goto(`${url}/calendario.html`, { waitUntil: 'domcontentloaded' });
+        await rolePage.waitForFunction(() => document.querySelector('#calendar-status')?.textContent.includes('0 compromisso(s)'));
+        assert.equal(await rolePage.locator('#calendar-personal-toggle').isVisible(), workspace.papel === 'profissional');
+        assert.equal(await rolePage.locator('#calendar-grid').count(), 1);
+        await rolePage.close();
+    }
 });
