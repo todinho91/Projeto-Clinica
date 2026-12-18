@@ -2131,6 +2131,17 @@ async function setupProfissionalDashboard() {
     document.querySelectorAll('[data-user-name]').forEach((element) => {
         element.textContent = session.user?.nome || 'profissional';
     });
+    // A identificação estruturada é exibida somente para a própria sessão.
+    apiRequest('/profissionais/identidade', {}, 'identity').then(identity => {
+        const profession = { PSICOLOGIA: 'Psicologia', MEDICINA: 'Medicina' }[identity.profissao_codigo];
+        if (!profession) return;
+        document.querySelectorAll('[data-professional-identity]').forEach(element => {
+            element.textContent = `${profession} · ${identity.conselho_tipo} ${identity.conselho_regional || identity.conselho_uf}`;
+        });
+        if (identity.nome_exibicao) document.querySelectorAll('[data-user-name]').forEach(element => {
+            element.textContent = identity.nome_exibicao;
+        });
+    }).catch(() => { /* Vínculos institucionais legados podem não ter identidade estruturada. */ });
     const table = document.getElementById('tabela-agenda');
     const status = document.getElementById('agenda-status');
     const refresh = document.getElementById('atualizar-agenda-medico');

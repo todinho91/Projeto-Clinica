@@ -151,6 +151,7 @@ test('fluxo integrado de identidade, revisão e revogação no MySQL 8 sintétic
                     await suspended.waitFor({state:'detached'});
                     await login(page,email); await page.waitForURL('**/dashboard-medico.html');
                     await page.getByText('Profissional Sintético',{exact:false}).first().waitFor();
+                    await page.locator('[data-professional-identity]').filter({hasText:profession}).waitFor();
                     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
                 } finally { await operatorContext.close(); }
             } finally { await context.close(); }
