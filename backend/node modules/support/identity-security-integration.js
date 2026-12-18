@@ -123,6 +123,24 @@ async function verifyIdentitySecurity({connection, controllers, operatorUserId, 
         FROM profissionais p JOIN consultorios_profissionais cp ON cp.clinica_id=p.clinica_id
         AND cp.titular_usuario_id=p.usuario_id WHERE p.usuario_id=?`,[legacyUserId]);
     assert.deepEqual(profile,{nome_exibicao:'Psicóloga Legado',tipo_profissional:'Psicologia',conselho_tipo:'CRP',conselho_numero:'009876'});
+    for (const [index,raw] of ['000123','CRP-08/000123','08/000123'].entries()) {
+        const [u] = await connection.execute("INSERT INTO usuarios (nome,email,senha_hash,status,motivo_bloqueio) VALUES (?,?,?,'ativo','nenhum')",
+            ['Legado Comparação','comparacao'+index+'@example.test','synthetic-fixture-hash']);
+        await connection.execute("INSERT INTO identidades_profissionais (usuario_id,tipo_profissional,conselho_tipo,conselho_numero,conselho_uf) VALUES (?,'Psicologia','CRP',?,NULL)",[u.insertId,raw]);
+        assert.equal(await register('colisao'+index+'@example.test','08','000123'),409,raw);
+        await connection.execute('DELETE FROM identidades_profissionais WHERE usuario_id=?',[u.insertId]);
+    }
+    const medical = async (email,uf,number) => {
+        const r=response(); await controllers.auth.registerProfessional({body:{nome:'Medicina Sintética',
+            email,senha:'senha-sintetica-56r',tipo_profissional:'Medicina',conselho_tipo:'CRM',
+            conselho_uf:uf,conselho_numero:number}},r); return r.statusCode;
+    };
+    const concurrentCRM=await Promise.all([
+        medical('crm-a.56r@example.test','SP','CRM-SP 123456P'),
+        medical('crm-b.56r@example.test','SP','123456P')
+    ]);
+    assert.deepEqual(concurrentCRM.sort(),[201,409]);
+    assert.equal(await medical('crm-rj.56r@example.test','RJ','123456P'),201);
     const [[audit]] = await connection.execute("SELECT COUNT(*) AS total FROM auditoria_plataforma WHERE acao='identidade_profissional_regularizada' AND entidade_id=?",[legacyUserId]);
     assert.equal(Number(audit.total),1);
 }

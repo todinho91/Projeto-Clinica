@@ -57,7 +57,7 @@ async function verifyPatientRoutes({db,auth,practiceId,ownerId,professionalId,sp
             }
             assert.equal((await request(secretary,'/consultas/contexto')).status,200);
             assert.equal((await request(administrator,'/clinica/configuracoes')).status,context.location?403:200);
-            assert.equal((await request(owner,'/especialidades/gestao')).status,200);
+            assert.equal((await request(owner,'/especialidades/gestao')).status,context.location?200:403);
             if (context.location) {
                 const [extra]=await db.execute("INSERT INTO clinica_usuarios (clinica_id,usuario_id,papel,status) VALUES (?,?,'profissional','ativo')",
                     [practiceId,otherProfessionalId]);

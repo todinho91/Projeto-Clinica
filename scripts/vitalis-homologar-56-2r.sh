@@ -64,9 +64,12 @@ const bcrypt=require('bcryptjs');
  const [r]=await pool.execute("INSERT INTO usuarios (nome,email,senha_hash,status,motivo_bloqueio) VALUES (?,?,?,'ativo','nenhum')",
  ['Operador Sintético','operador.homologacao@example.test',hash]);
  await pool.execute("INSERT INTO operadores_plataforma (usuario_id,status) VALUES (?,'ativo')",[r.insertId]);
+ const [reviewer]=await pool.execute("INSERT INTO usuarios (nome,email,senha_hash,status,motivo_bloqueio) VALUES (?,?,?,'ativo','nenhum')",
+ ['Revisor Sintético','revisor.homologacao@example.test',hash]);
+ await pool.execute("INSERT INTO operadores_plataforma (usuario_id,status) VALUES (?,'ativo')",[reviewer.insertId]);
 })().finally(()=>pool.end()).catch(()=>{process.exitCode=1;});
 NODE
-printf 'Operador: operador.homologacao@example.test\nSenha: %s\nBanco: %s\nSHA: %s\n' "$VITALIS_FIXTURE_PASSWORD" "$db" "$sha" >"$dir/acesso-local.txt"
+printf 'Operador: operador.homologacao@example.test\nRevisor: revisor.homologacao@example.test\nSenha comum: %s\nBanco: %s\nSHA: %s\n' "$VITALIS_FIXTURE_PASSWORD" "$db" "$sha" >"$dir/acesso-local.txt"
 unset VITALIS_FIXTURE_PASSWORD
 python3 -m http.server 5500 --bind 127.0.0.1 --directory "$dir/repo" >"$dir/web.log" 2>&1 & web=$!
 for attempt in {1..30}; do

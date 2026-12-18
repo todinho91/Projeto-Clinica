@@ -51,3 +51,18 @@ e regularizações concorrentes. Nenhuma capacidade clínica comercial é libera
 A migration 020 ainda não integrada acrescenta as chaves e a trava. O executor
 recusa DDL parcial sem intervenção documentada. Migrations 001–019 permanecem
 inalteradas.
+
+## Revisão 56.2-R2
+
+A regularização registra o operador responsável. A verificação posterior de uma
+identidade regularizada exige outro operador ativo. A identidade operacional do
+titular do consultório é sincronizada na mesma transação, preservando seus IDs,
+vínculos e snapshots clínicos históricos. As sessões anteriores são revogadas.
+
+CRP legado sem regional estruturada é comparado pelo número literal e pelos
+prefixos explícitos reconhecidos. Zeros e sufixos são preservados. Ausência de
+regional em número simples bloqueia reutilização até revisão humana. Prefixos
+ambíguos não autorizam classificação automática.
+
+O laboratório usa dois operadores sintéticos, banco recém-criado e verificação
+de DATABASE(), VERSION() e @@port pela conexão da API.
