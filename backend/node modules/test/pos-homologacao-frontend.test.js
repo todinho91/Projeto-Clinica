@@ -75,7 +75,7 @@ test('Primeiro acesso preserva verificacao profissional', () => {
     assert.ok(onboarding.includes('Etapas para começar'));
     assert.ok(onboarding.includes('id="onboarding-verification"'));
     assert.ok(main.includes(
-        "practiceForm.hidden = identity.status_verificacao !== 'verificada'"
+        "practiceForm.hidden = !Number(identity.pode_provisionar)"
     ));
 });
 

@@ -225,13 +225,14 @@ test('conta existente autenticada ativa apenas o novo vínculo e preserva creden
     const token=createInvitationToken(); const executions=[];
     const conn=connection(async(sql,params)=>{
         executions.push({sql,params});
+        if (/SELECT auth_versao FROM usuarios/.test(sql)) return [[{ auth_versao: 1 }]];
         if (/FROM convites_clinica i/.test(sql)) return [[{id:90,clinica_id:11,papel:'secretaria',status:'pendente',expira_em:new Date(Date.now()+60000),vinculo_id:80,usuario_id:70,vinculo_status:'convite_pendente',vinculo_papel:'secretaria',usuario_status:'ativo',motivo_bloqueio:'nenhum',usuario_email:'secretaria@example.test',email_normalizado:'secretaria@example.test',clinica_status:'ativa'}]];
         return [{affectedRows:1}];
     });
     t.mock.method(pool,'getConnection',async()=>conn); const res=response();
     await controller.acceptInvitation({
         params:{token},body:{senha:'ignorada-por-seguranca'},userId:70,
-        auth:{tokenType:'identity'}
+        auth:{tokenType:'identity',authVersion:1}
     },res);
     assert.equal(res.statusCode,200);
     assert.equal(executions.some(({sql})=>/UPDATE usuarios/.test(sql)),false);

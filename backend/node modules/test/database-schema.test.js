@@ -31,7 +31,7 @@ test('migrations criam todas as tabelas previstas para DB-01', async () => {
         'consultas_historico',
         'confirmacoes_consulta',
         'confirmacoes_consulta_eventos',
-        'identidades_profissionais',
+        'verificacoes_identidade_profissional', 'identidades_profissionais',
         'consultorios_profissionais',
         'consultorio_locais',
         'consultorio_delegacoes',

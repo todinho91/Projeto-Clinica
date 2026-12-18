@@ -68,6 +68,7 @@ router.get('/plataforma/clinicas', identityOnly, clinicaController.listPlatformC
 router.post('/plataforma/clinicas', identityOnly, clinicaController.provision);
 router.get('/profissionais/identidade', identityOnly, consultorioController.getIdentity);
 router.post('/profissionais/identidade', identityOnly, consultorioController.createIdentity);
+router.patch('/plataforma/profissionais/:userId/regularizacao', identityOnly, consultorioController.regularizeIdentity);
 router.patch(
     '/plataforma/profissionais/:userId/verificacao',
     identityOnly,
@@ -86,6 +87,7 @@ router.post(
 );
 
 router.use(tenantContext);
+router.get('/profissionais/capacidades', consultorioController.getCapabilities);
 router.use('/prontuarios', prontuarioController.recordRoleDenial);
 
 router.get('/prontuarios/capacidade', authorize('profissional'), prontuarioController.capability);

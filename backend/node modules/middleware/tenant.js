@@ -19,8 +19,10 @@ module.exports = async function tenantContext(req, res, next) {
                    cp.clinica_id AS consultorio_id,
                    cp.titular_usuario_id AS consultorio_titular_usuario_id,
                    ip.status_verificacao AS identidade_profissional_status,
+                   ownip.status_verificacao AS identidade_vinculo_status,
                    CASE WHEN cp.titular_usuario_id = cu.usuario_id AND cp.status = 'ativo'
-                             AND ip.status_verificacao = 'verificada'
+                             AND ip.status_verificacao = 'verificada' AND cu.papel='profissional'
+                             AND p.status='ativo'
                         THEN 1 ELSE 0 END AS consultorio_titular,
                    COALESCE(cd.gerenciar_disponibilidade, 0) AS gerenciar_disponibilidade
             FROM clinica_usuarios cu
@@ -28,6 +30,8 @@ module.exports = async function tenantContext(req, res, next) {
             JOIN usuarios u ON u.id = cu.usuario_id
             LEFT JOIN consultorios_profissionais cp ON cp.clinica_id = cu.clinica_id
             LEFT JOIN identidades_profissionais ip ON ip.usuario_id = cp.titular_usuario_id
+            LEFT JOIN profissionais p ON p.clinica_id=cu.clinica_id AND p.usuario_id=cu.usuario_id
+            LEFT JOIN identidades_profissionais ownip ON ownip.usuario_id = cu.usuario_id
             LEFT JOIN consultorio_delegacoes cd
               ON cd.clinica_id = cu.clinica_id AND cd.clinica_usuario_id = cu.id
             WHERE cu.clinica_id = ?
@@ -41,6 +45,10 @@ module.exports = async function tenantContext(req, res, next) {
 
         if (rows.length === 0) {
             return res.status(403).json({ error: 'Vínculo com a clínica inexistente ou inativo.' });
+        }
+        if (rows[0].papel === 'profissional' && rows[0].identidade_vinculo_status
+            && rows[0].identidade_vinculo_status !== 'verificada') {
+            return res.status(403).json({ error: 'A verificação profissional não está ativa.' });
         }
         if (rows[0].consultorio_titular_usuario_id != null
             && Number(rows[0].consultorio_titular_usuario_id) === req.userId

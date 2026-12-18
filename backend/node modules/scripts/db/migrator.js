@@ -174,6 +174,20 @@ async function runMigrations({ connection, migrationsDir, logger = console }) {
                 continue;
             }
 
+            if (migration.version === '020_professional_identity_capabilities.sql') {
+                const [[state]] = await connection.query(`
+                    SELECT
+                      (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()
+                        AND ((TABLE_NAME='identidades_profissionais' AND COLUMN_NAME IN
+                          ('profissao_codigo','conselho_regional','nome_exibicao','registro_jurisdicao','registro_chave','registro_original','regularizado_por_operador_id'))
+                          OR (TABLE_NAME='usuarios' AND COLUMN_NAME='auth_versao'))) AS colunas,
+                      (SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()
+                        AND TABLE_NAME IN ('verificacoes_identidade_profissional','identidade_registro_mutex')) AS tabelas
+                `);
+                if (Number(state.colunas) || Number(state.tabelas)) {
+                    throw new Error('MIGRATION_020_PARTIAL: examine o schema e o backup antes de retomar.');
+                }
+            }
             if (migration.version === '017_clinical_record_encryption.sql') await assertClean017(connection);
             if (migration.version === '019_multilocation_agenda.sql') {
                 const state = await inspect019(connection);

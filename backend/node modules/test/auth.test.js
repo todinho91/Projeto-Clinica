@@ -66,7 +66,7 @@ test('login emite token de identidade HS256 e lista vínculos ativos', async (t)
     authenticate(req, response(), next);
     assert.equal(next.mock.callCount(), 1);
     assert.equal(req.userId, 42);
-    assert.deepEqual(req.auth, { tokenType: 'identity', clinicId: null, membershipVersion: null });
+    assert.deepEqual(req.auth, { tokenType: 'identity', authVersion: 1, clinicId: null, membershipVersion: null });
 });
 
 test('login com senha incorreta não emite token', async (t) => {
@@ -86,11 +86,15 @@ test('login com senha incorreta não emite token', async (t) => {
 });
 
 test('seleção de clínica assina a versão atual do vínculo', async (t) => {
-    t.mock.method(pool,'execute',async()=>[[{
-        id:7,nome:'Consultório Demo',slug:'demo',papel:'secretaria',sessao_versao:9,
-        tipo_contexto:'consultorio',titular:0,gerenciar_disponibilidade:1
-    }]]);
-    const res=response(); await selectClinic({userId:42,body:{clinica_id:7}},res);
+    t.mock.method(pool, 'getConnection', async () => ({
+        beginTransaction: async () => {}, commit: async () => {}, rollback: async () => {}, release() {},
+        execute: async sql => /SELECT auth_versao FROM usuarios/.test(sql)
+            ? [[{ auth_versao: 1 }]] : [[{
+                id:7,nome:'Consultório Demo',slug:'demo',papel:'secretaria',sessao_versao:9,
+                tipo_contexto:'consultorio',titular:0,gerenciar_disponibilidade:1
+            }]]
+    }));
+    const res=response(); await selectClinic({userId:42,auth:{authVersion:1},body:{clinica_id:7}},res);
     assert.equal(res.statusCode,200);
     const decoded=jwt.verify(res.body.token,testConfig.JWT_SECRET,{algorithms:['HS256']});
     assert.equal(decoded.membership_version,9);

@@ -15,7 +15,7 @@ async function resetTestSchema(connection) {
         'prontuario_versoes', 'prontuario_registros',
         'pacientes_identificacao_administrativa',
         'auditoria_agenda_pessoal', 'bloqueios_pessoais_profissional', 'agenda_profissional_mutex',
-        'consultorio_delegacoes', 'consultorio_locais', 'consultorios_profissionais', 'identidades_profissionais',
+        'consultorio_delegacoes', 'consultorio_locais', 'consultorios_profissionais', 'verificacoes_identidade_profissional', 'identidades_profissionais',
         'auditoria_plataforma',
         'bloqueios_profissional',
         'disponibilidades_profissional',
@@ -58,8 +58,8 @@ test('MySQL 8 aplica migrations, repete seed e bloqueia referência entre clíni
         await resetTestSchema(connection);
         const firstMigration = await runMigrations({ connection, migrationsDir, logger: { info() {} } });
         const secondMigration = await runMigrations({ connection, migrationsDir, logger: { info() {} } });
-        assert.equal(firstMigration.applied.length, 18);
-        assert.equal(secondMigration.skipped.length, 18);
+        assert.equal(firstMigration.applied.length, 20);
+        assert.equal(secondMigration.skipped.length, 20);
 
         const password = readSeedPassword();
         const rounds = readBcryptRounds();

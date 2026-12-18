@@ -49,10 +49,12 @@
         <div class="vitalis-panel-header"><h2>Identidade profissional</h2><span>Verificação independente de cada clínica</span></div>
         <form id="professional-identity-form" hidden>
           <div class="row g-3">
-            <div class="col-12"><label class="form-label" for="identity-type">Tipo de profissional</label><input class="form-control" id="identity-type" maxlength="80" placeholder="Médico, psicólogo, fisioterapeuta..." required></div>
-            <div class="col-sm-4"><label class="form-label" for="identity-council">Conselho</label><input class="form-control text-uppercase" id="identity-council" maxlength="30" placeholder="CRM" required></div>
-            <div class="col-sm-5"><label class="form-label" for="identity-number">Registro</label><input class="form-control text-uppercase" id="identity-number" maxlength="40" required></div>
-            <div class="col-sm-3"><label class="form-label" for="identity-state">UF</label><input class="form-control text-uppercase" id="identity-state" maxlength="2" pattern="[A-Za-z]{2}" required></div>
+            <div class="col-12"><label class="form-label" for="identity-display">Nome profissional de exibição</label><input class="form-control" id="identity-display" maxlength="160" minlength="2" required></div>
+          <div class="col-12"><label class="form-label" for="identity-type">Profissão</label><select class="form-select" id="identity-type" required><option value="">Selecione</option><option value="Psicologia">Psicóloga(o)</option><option value="Medicina">Médica(o)</option></select></div>
+          <div class="col-sm-4"><label class="form-label" for="identity-council">Conselho</label><input class="form-control" id="identity-council" readonly></div>
+          <div class="col-sm-5"><label class="form-label" for="identity-number">Registro</label><input class="form-control" id="identity-number" maxlength="40" required></div>
+          <div class="col-sm-3" id="identity-regional-wrap" hidden><label class="form-label" for="identity-regional">Regional CRP</label><select class="form-select" id="identity-regional"><option value="">Selecione</option><option value="01">01</option><option value="02">02</option><option value="03">03</option><option value="04">04</option><option value="05">05</option><option value="06">06</option><option value="07">07</option><option value="08">08</option><option value="09">09</option><option value="10">10</option><option value="11">11</option><option value="12">12</option><option value="13">13</option><option value="14">14</option><option value="15">15</option><option value="16">16</option><option value="17">17</option><option value="18">18</option><option value="19">19</option><option value="20">20</option><option value="21">21</option><option value="22">22</option><option value="23">23</option><option value="24">24</option></select></div>
+          <div class="col-sm-3" id="identity-state-wrap"><label class="form-label" for="identity-state">UF do CRM</label><input class="form-control text-uppercase" id="identity-state" maxlength="2" pattern="[A-Za-z]{2}"></div>
             <div class="col-12"><button class="btn vitalis-primary-button" type="submit">Solicitar verificação</button></div>
           </div>
         </form>

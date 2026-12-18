@@ -2,7 +2,8 @@ const pool = require('../config/database');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { jwtSecret } = require('../config/environment');
-const { professionalIdentity } = require('../support/professional-identity');
+const { professionalIdentity, lockAndCheckRegistration } = require('../support/professional-identity');
+const { validIdentitySession } = require('../support/session-version');
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PUBLIC_REGISTRATION_CONFLICT = 'Não foi possível concluir o cadastro com os dados informados.';
@@ -13,9 +14,9 @@ function logAuthFailure(operation, error) {
     console.error('[auth] operation_failed', { operation, code });
 }
 
-function identityToken(userId) {
+function identityToken(userId, authVersion = 1) {
     return jwt.sign(
-        { token_type: 'identity' },
+        { token_type: 'identity', auth_version: Number(authVersion) },
         jwtSecret,
         { algorithm: 'HS256', expiresIn: '8h', subject: String(userId) }
     );
@@ -45,12 +46,14 @@ async function activeClinicsForUser(executor, userId) {
         JOIN usuarios u ON u.id = cu.usuario_id
         LEFT JOIN consultorios_profissionais cp ON cp.clinica_id = c.id AND cp.status = 'ativo'
         LEFT JOIN identidades_profissionais ip ON ip.usuario_id = cp.titular_usuario_id
+        LEFT JOIN identidades_profissionais ownip ON ownip.usuario_id = cu.usuario_id
         LEFT JOIN consultorio_delegacoes cd
           ON cd.clinica_id = cu.clinica_id AND cd.clinica_usuario_id = cu.id
         WHERE cu.usuario_id = ?
           AND cu.status = 'ativo'
           AND c.status = 'ativa'
           AND u.status = 'ativo'
+          AND (cu.papel <> 'profissional' OR ownip.usuario_id IS NULL OR ownip.status_verificacao = 'verificada')
           AND (cp.clinica_id IS NULL OR cp.titular_usuario_id <> cu.usuario_id
                OR ip.status_verificacao = 'verificada')
         ORDER BY c.nome
@@ -168,12 +171,19 @@ exports.registerProfessional = async (req, res) => {
             INSERT INTO usuarios (nome, email, senha_hash, status)
             VALUES (?, ?, ?, 'ativo')
         `, [nome.trim().replace(/\s+/g, ' '), email.trim().toLowerCase(), passwordHash]);
+        if (!await lockAndCheckRegistration(connection, identity)) {
+            await connection.rollback();
+            return res.status(409).json({ error: 'Registro profissional já cadastrado ou aguardando revisão.' });
+        }
         await connection.execute(`
             INSERT INTO identidades_profissionais (
-                usuario_id, tipo_profissional, conselho_tipo, conselho_numero, conselho_uf
-            ) VALUES (?, ?, ?, ?, ?)
+                usuario_id, tipo_profissional, conselho_tipo, conselho_numero, conselho_uf,
+                profissao_codigo, conselho_regional, nome_exibicao, registro_jurisdicao, registro_chave, registro_original
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `, [userResult.insertId, identity.professionalType, identity.councilType,
-            identity.councilNumber, identity.councilState]);
+            identity.councilNumber, identity.councilState, identity.professionCode, identity.regional,
+            identity.displayName || nome.trim().replace(/\s+/g, ' '), identity.jurisdiction,
+            identity.registrationKey, identity.originalNumber]);
         await connection.commit();
         return res.status(201).json({
             message: 'Conta profissional criada. Entre para acompanhar a verificação do registro.'
@@ -200,7 +210,7 @@ exports.login = async (req, res) => {
 
     try {
         const [rows] = await pool.execute(`
-            SELECT id, nome, email, senha_hash
+            SELECT id, nome, email, senha_hash, auth_versao
             FROM usuarios
             WHERE email = ? AND status = 'ativo'
             LIMIT 1
@@ -213,7 +223,7 @@ exports.login = async (req, res) => {
         const usuario = rows[0];
         const clinicas = await activeClinicsForUser(pool, usuario.id);
         return res.status(200).json({
-            token: identityToken(usuario.id),
+            token: identityToken(usuario.id, usuario.auth_versao),
             usuario: { id: Number(usuario.id), nome: usuario.nome, email: usuario.email },
             clinicas
         });
@@ -238,8 +248,15 @@ exports.selectClinic = async (req, res) => {
         return res.status(400).json({ error: 'Clínica inválida.' });
     }
 
+    let connection;
     try {
-        const [rows] = await pool.execute(`
+        connection = await pool.getConnection();
+        await connection.beginTransaction();
+        if (!await validIdentitySession(connection, req.userId, req.auth?.authVersion, true)) {
+            await connection.rollback();
+            return res.status(401).json({ error: 'Sessão revogada. Entre novamente.' });
+        }
+        const [rows] = await connection.execute(`
             SELECT c.id, c.nome, c.slug, cu.papel, cu.sessao_versao,
                    CASE WHEN cp.clinica_id IS NULL THEN 'clinica' ELSE 'consultorio' END AS tipo_contexto,
                    CASE WHEN cp.titular_usuario_id = cu.usuario_id
@@ -250,6 +267,7 @@ exports.selectClinic = async (req, res) => {
             JOIN usuarios u ON u.id = cu.usuario_id
             LEFT JOIN consultorios_profissionais cp ON cp.clinica_id = c.id AND cp.status = 'ativo'
             LEFT JOIN identidades_profissionais ip ON ip.usuario_id = cp.titular_usuario_id
+        LEFT JOIN identidades_profissionais ownip ON ownip.usuario_id = cu.usuario_id
             LEFT JOIN consultorio_delegacoes cd
               ON cd.clinica_id = cu.clinica_id AND cd.clinica_usuario_id = cu.id
             WHERE cu.usuario_id = ?
@@ -257,17 +275,21 @@ exports.selectClinic = async (req, res) => {
               AND cu.status = 'ativo'
               AND c.status = 'ativa'
               AND u.status = 'ativo'
-              AND (cp.clinica_id IS NULL OR cp.titular_usuario_id <> cu.usuario_id
+              AND (cu.papel <> 'profissional' OR ownip.usuario_id IS NULL OR ownip.status_verificacao = 'verificada')
+          AND (cp.clinica_id IS NULL OR cp.titular_usuario_id <> cu.usuario_id
                    OR ip.status_verificacao = 'verificada')
-            LIMIT 1
+            LIMIT 1 FOR UPDATE
         `, [req.userId, clinicId]);
 
         if (rows.length === 0) {
+            await connection.rollback();
             return res.status(403).json({ error: 'Vínculo com a clínica inexistente ou inativo.' });
         }
 
+        const token = clinicToken(req.userId, clinicId, Number(rows[0].sessao_versao));
+        await connection.commit();
         return res.status(200).json({
-            token: clinicToken(req.userId, clinicId, Number(rows[0].sessao_versao)),
+            token,
             clinica: {
                 id: Number(rows[0].id),
                 nome: rows[0].nome,
@@ -281,9 +303,12 @@ exports.selectClinic = async (req, res) => {
             }
         });
     } catch (error) {
+        if (connection) await connection.rollback().catch(() => {});
+        if (['ER_LOCK_DEADLOCK','ER_LOCK_WAIT_TIMEOUT'].includes(error.code))
+            return res.status(409).json({ error: 'Sessão alterada em paralelo. Entre novamente.' });
         logAuthFailure('select_clinic', error);
         return res.status(500).json({ error: 'Erro ao selecionar clínica.' });
-    }
+    } finally { connection?.release(); }
 };
 
 exports.identityToken = identityToken;

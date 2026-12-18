@@ -38,9 +38,16 @@ app.use((error, req, res, next) => {
 });
 
 if (require.main === module) {
-    app.listen(port, () => {
-        console.log(`Servidor rodando na porta ${port}`);
-    });
+    (async () => {
+        if (process.env.VITALIS_LAB_EXPECT_DATABASE) {
+            const { checkLabDatabase } = require('./support/lab-database-check');
+            await checkLabDatabase(require('./config/database'));
+            app.get('/__vitalis_lab_ready', (_req, res) => res.sendStatus(204));
+        }
+        app.listen(port, process.env.HOST || undefined, () => {
+            console.log(`Servidor rodando na porta ${port}`);
+        });
+    })().catch(() => { console.error('Inicialização recusada.'); process.exitCode = 1; });
 }
 
 module.exports = app;

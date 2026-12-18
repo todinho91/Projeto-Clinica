@@ -96,19 +96,23 @@ test('token forjado para outra clínica é rejeitado sem vínculo ativo', async 
 
 test('seleção de clínica recusa vínculo de outro usuário', async (t) => {
     let params;
-    t.mock.method(pool, 'execute', async (sql, values) => {
-        params = values;
-        return [[]];
-    });
+    t.mock.method(pool, 'getConnection', async () => ({
+        beginTransaction: async () => {}, commit: async () => {}, rollback: async () => {}, release() {},
+        execute: async (sql, values) => {
+            if (/SELECT auth_versao FROM usuarios/.test(sql)) return [[{ auth_versao: 1 }]];
+            params = values; return [[]];
+        }
+    }));
     const res = response();
-
-    await selectClinic({ userId: 3, body: { clinica_id: 22 } }, res);
+    await selectClinic({ userId: 3, auth: { authVersion: 1 }, body: { clinica_id: 22 } }, res);
 
     assert.deepEqual(params, [3, 22]);
     assert.equal(res.statusCode, 403);
 });
 
-test('listagem e seleção de clínicas exigem token de identidade', () => {
+test('listagem e seleção de clínicas exigem token de identidade', async (t) => {
+    const pool = require('../config/database');
+    t.mock.method(pool, 'execute', async () => [[{ auth_versao: 1 }]]);
     for (const path of ['/auth/clinics', '/auth/select-clinic']) {
         const route = router.stack.find((layer) => layer.route?.path === path);
         assert.ok(route);
@@ -122,7 +126,7 @@ test('listagem e seleção de clínicas exigem token de identidade', () => {
 
         const allowed = response();
         let allowedNext = false;
-        requireIdentity({auth:{tokenType:'identity'}},allowed,()=>{allowedNext=true;});
+        await requireIdentity({userId:3,auth:{tokenType:'identity',authVersion:1}},allowed,()=>{allowedNext=true;});
         assert.equal(allowedNext,true);
     }
 });

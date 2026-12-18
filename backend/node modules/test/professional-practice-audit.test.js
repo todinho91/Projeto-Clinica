@@ -39,6 +39,8 @@ test('cadastro autônomo cria somente identidade global pendente e não exige te
     const executions = [];
     const connection = transaction(async (sql, params) => {
         executions.push({ sql, params });
+        if (/SELECT id FROM identidade_registro_mutex/.test(sql)) return [[{ id: 1 }]];
+        if (/FROM identidades_profissionais WHERE conselho_tipo/.test(sql)) return [[]];
         if (/INSERT INTO usuarios/.test(sql)) return [{ insertId: 71 }];
         return [{ affectedRows: 1 }];
     });
@@ -62,6 +64,8 @@ test('cadastro autônomo cria somente identidade global pendente e não exige te
 
 test('falha na identidade desfaz a conta profissional parcial', async (t) => {
     const connection = transaction(async (sql) => {
+        if (/SELECT id FROM identidade_registro_mutex/.test(sql)) return [[{ id: 1 }]];
+        if (/FROM identidades_profissionais WHERE conselho_tipo/.test(sql)) return [[]];
         if (/INSERT INTO usuarios/.test(sql)) return [{ insertId: 71 }];
         throw Object.assign(new Error('fixture privada'), { code: 'ER_TEST_FAILURE' });
     });
@@ -84,9 +88,10 @@ test('operador é revalidado na transação e decisão profissional fica auditad
     const executions = [];
     const connection = transaction(async (sql, params) => {
         executions.push({ sql, params });
+        if (/SELECT auth_versao FROM usuarios/.test(sql)) return [[{auth_versao:1}]];
         if (/FROM operadores_plataforma/.test(sql)) return [[{ id: 9 }]];
         if (/FROM identidades_profissionais ip/.test(sql)) return [[{
-            usuario_id: 71, status_verificacao: 'pendente', usuario_status: 'ativo'
+            usuario_id: 71, status_verificacao: 'pendente', usuario_status: 'ativo', profissao_codigo: 'MEDICINA', conselho_tipo: 'CRM', conselho_numero: '12345', conselho_uf: 'SP'
         }]];
         return [{ affectedRows: 1 }];
     });
@@ -94,7 +99,7 @@ test('operador é revalidado na transação e decisão profissional fica auditad
     const commit = t.mock.method(connection, 'commit');
     const res = response();
     await practiceController.verifyIdentity({
-        userId: 3, params: { userId: '71' }, body: { status_verificacao: 'verificada' }
+        userId: 3, auth:{authVersion:1}, params: { userId: '71' }, body: { status_verificacao: 'verificada', fonte: 'CFM_CRM', justificativa: 'Consulta sintética autorizada' }
     }, res);
     assert.equal(res.statusCode, 200);
     assert.equal(commit.mock.callCount(), 1);

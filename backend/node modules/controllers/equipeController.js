@@ -1,3 +1,4 @@
+const { validIdentitySession } = require('../support/session-version');
 const bcrypt = require('bcryptjs');
 const pool = require('../config/database');
 const mailer = require('../services/invitation-mailer');
@@ -451,6 +452,11 @@ exports.acceptInvitation = async (req, res) => {
                 && target.motivo_bloqueio !== 'ativacao_pendente')
             || new Date(target.expira_em) <= new Date()) {
             await connection.rollback(); return res.status(410).json({ error: 'Convite expirado, revogado ou já utilizado.' });
+        }
+        if (target.usuario_status === 'ativo' && (req.auth?.tokenType !== 'identity'
+            || req.userId !== Number(target.usuario_id)
+            || !await validIdentitySession(connection, req.userId, req.auth.authVersion, true))) {
+            await connection.rollback(); return res.status(401).json({ error: 'Entre novamente na conta convidada.' });
         }
         if (!(await hasRequiredProfile(
             connection, target.clinica_id, target.usuario_id, target.papel
