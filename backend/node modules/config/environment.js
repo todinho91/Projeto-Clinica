@@ -1,5 +1,6 @@
 const path = require('node:path');
 const dotenv = require('dotenv');
+const { loadDatabaseConfig } = require('../scripts/db/config');
 
 dotenv.config({ path: path.join(__dirname, '..', '.env'), quiet: true });
 
@@ -94,10 +95,5 @@ module.exports = {
         publicOrigin: publicOrigin(process.env.APP_PUBLIC_ORIGIN ?? 'http://127.0.0.1:5500'),
         ttlHours: confirmationTtlHours
     },
-    database: {
-        host: required('DB_HOST'),
-        user: required('DB_USER'),
-        password: required('DB_PASSWORD'),
-        database: required('DB_DATABASE')
-    }
+    database: loadDatabaseConfig(process.env)
 };

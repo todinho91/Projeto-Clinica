@@ -253,7 +253,7 @@ jobs:
         image: mysql:8.0
         env:
           MYSQL_ROOT_PASSWORD: vitalis-ci-root-password
-          MYSQL_DATABASE: vitalis_consultorios_identity_ci_test
+          MYSQL_DATABASE: vitalis_consultorios_56r_browser_test
         ports:
           - 3306:3306
         options: >-
@@ -266,7 +266,7 @@ jobs:
       TEST_DB_PORT: 3306
       TEST_DB_USER: root
       TEST_DB_PASSWORD: vitalis-ci-root-password
-      TEST_DB_DATABASE: vitalis_consultorios_identity_ci_test
+      TEST_DB_DATABASE: vitalis_consultorios_56r_browser_test
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:

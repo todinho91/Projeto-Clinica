@@ -16,7 +16,7 @@ async function verifyProfessionalIdentity({ setup, controllers, operatorId, resp
     const userId = Number(user.id);
     const provision = async () => {
         const res = response();
-        await controllers.practice.provision({ userId, body: {
+        await controllers.practice.provision({ userId, auth:{authVersion:1}, body: {
             nome: 'Consultório Sintético Psicologia', slug: 'psicologia-sintetica',
             timezone: 'America/Sao_Paulo', nome_exibicao: 'Psicóloga de Teste'
         } }, res);
@@ -24,7 +24,7 @@ async function verifyProfessionalIdentity({ setup, controllers, operatorId, resp
     };
     const verify = async (status, source, actor = operatorId) => {
         const res = response();
-        await controllers.practice.verifyIdentity({ userId: actor, params: { userId: String(userId) },
+        await controllers.practice.verifyIdentity({ userId: actor, auth:{authVersion:1}, params: { userId: String(userId) },
             body: { status_verificacao: status, fonte: source, justificativa: 'Consulta sintética de teste' }
         }, res);
         return res;
@@ -90,6 +90,25 @@ async function verifyProfessionalIdentity({ setup, controllers, operatorId, resp
     await controllers.auth.selectClinic({userId,auth:{authVersion:Number(current.auth_versao)},
         body:{clinica_id:clinicId}},stale);
     assert.equal(stale.statusCode,401);
+    // A requisição já começou, mas sua transação só prossegue após suspensão e reativação.
+    const pool = require('../config/database');
+    const [[latest]] = await setup.execute('SELECT auth_versao FROM usuarios WHERE id=?',[userId]);
+    const original = pool.getConnection.bind(pool);
+    let release, entered;
+    const gate = new Promise(resolve => { release = resolve; });
+    const started = new Promise(resolve => { entered = resolve; });
+    pool.getConnection = async () => { pool.getConnection = original; entered(); await gate; return original(); };
+    const delayed = response();
+    const pending = controllers.practice.provision({userId,auth:{authVersion:Number(latest.auth_versao)},
+        body:{nome:'Consultório Atrasado',slug:'atrasado-sintetico',timezone:'America/Sao_Paulo',nome_exibicao:'Perfil Sintético'}},delayed);
+    await started;
+    try {
+        assert.equal((await verify('suspensa','ADMINISTRATIVA')).statusCode,200);
+        assert.equal((await verify('verificada','CFP_CRP')).statusCode,200);
+    } finally { release(); pool.getConnection = original; }
+    await pending;
+    assert.equal(delayed.statusCode,401);
+
 
 }
 module.exports = { verifyProfessionalIdentity };

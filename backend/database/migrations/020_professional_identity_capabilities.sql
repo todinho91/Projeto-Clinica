@@ -31,6 +31,9 @@ ALTER TABLE identidades_profissionais
     ADD COLUMN registro_jurisdicao CHAR(2) CHARACTER SET ascii COLLATE ascii_bin NULL,
     ADD COLUMN registro_chave VARCHAR(40) CHARACTER SET ascii COLLATE ascii_bin NULL,
     ADD COLUMN registro_original VARCHAR(40) NULL,
+    ADD COLUMN regularizado_por_operador_id BIGINT UNSIGNED NULL,
+    ADD CONSTRAINT fk_identidade_regularizador FOREIGN KEY (regularizado_por_operador_id)
+        REFERENCES operadores_plataforma(id) ON DELETE RESTRICT,
     ADD UNIQUE KEY uk_identidade_registro_canonico (conselho_tipo, registro_jurisdicao, registro_chave);
 
 UPDATE identidades_profissionais

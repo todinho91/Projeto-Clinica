@@ -179,7 +179,7 @@ async function runMigrations({ connection, migrationsDir, logger = console }) {
                     SELECT
                       (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()
                         AND ((TABLE_NAME='identidades_profissionais' AND COLUMN_NAME IN
-                          ('profissao_codigo','conselho_regional','nome_exibicao','registro_jurisdicao','registro_chave','registro_original'))
+                          ('profissao_codigo','conselho_regional','nome_exibicao','registro_jurisdicao','registro_chave','registro_original','regularizado_por_operador_id'))
                           OR (TABLE_NAME='usuarios' AND COLUMN_NAME='auth_versao'))) AS colunas,
                       (SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()
                         AND TABLE_NAME IN ('verificacoes_identidade_profissional','identidade_registro_mutex')) AS tabelas

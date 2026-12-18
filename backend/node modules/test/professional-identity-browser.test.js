@@ -58,7 +58,7 @@ test('fluxo integrado de identidade, revisão e revogação no MySQL 8 sintétic
     const { confirmPracticeTestEnvironment } = require('../support/mysql-test-safety');
     const { runMigrations } = require('../scripts/db/migrator');
     const config = loadDatabaseConfig(process.env, 'TEST_DB_');
-    assert.equal(config.database, 'vitalis_consultorios_identity_ci_test');
+    assert.equal(config.database, 'vitalis_consultorios_56r_browser_test');
     const db = await mysql.createConnection(config);
     let api, web, browser, pool;
     const listen = (server, port) => new Promise((resolve,reject) => {
@@ -71,19 +71,25 @@ test('fluxo integrado de identidade, revisão e revogação no MySQL 8 sintétic
         assert.equal(Number(state.n),0,'schema deve estar vazio');
         Object.assign(process.env, { DB_HOST:config.host, DB_PORT:String(config.port), DB_USER:config.user,
             DB_PASSWORD:config.password, DB_DATABASE:config.database, JWT_SECRET:randomBytes(32).toString('hex'),
-            MAIL_PROVIDER:'disabled', APP_PUBLIC_ORIGIN:'http://127.0.0.1:5500',
+            MAIL_PROVIDER:'disabled', HOST:'127.0.0.1', VITALIS_LAB_EXPECT_DATABASE:config.database,
+            VITALIS_LAB_EXPECT_PORT:String(config.port), APP_PUBLIC_ORIGIN:'http://127.0.0.1:5500',
             PATIENT_CPF_ENCRYPTION_KEY:randomBytes(32).toString('base64'),
             PATIENT_CPF_INDEX_KEY:randomBytes(32).toString('base64'), PATIENT_CPF_KEY_ID:'identity-browser-synthetic' });
+        pool = require('../config/database');
+        const actual = await require('../support/lab-database-check').checkLabDatabase(pool);
+        assert.equal(actual.database,config.database); assert.equal(actual.port,config.port);
         await runMigrations({connection:db,migrationsDir:path.resolve(__dirname,'../../database/migrations'),logger:{info(){}}});
         const password = 'senha-sintetica-56r';
         const hash = await bcrypt.hash(password,4);
         const [operator] = await db.execute("INSERT INTO usuarios (nome,email,senha_hash,status,motivo_bloqueio) VALUES (?,?,?,'ativo','nenhum')",
             ['Operador Sintético','operador.browser@example.test',hash]);
         await db.execute("INSERT INTO operadores_plataforma (usuario_id,status) VALUES (?,'ativo')",[operator.insertId]);
+        const [reviewer] = await db.execute("INSERT INTO usuarios (nome,email,senha_hash,status,motivo_bloqueio) VALUES (?,?,?,'ativo','nenhum')",
+            ['Revisor Sintético','revisor.browser@example.test',hash]);
+        await db.execute("INSERT INTO operadores_plataforma (usuario_id,status) VALUES (?,'ativo')",[reviewer.insertId]);
         const [legacy] = await db.execute("INSERT INTO usuarios (nome,email,senha_hash,status,motivo_bloqueio) VALUES (?,?,?,'ativo','nenhum')",
             ['Legado Sintético','legado.browser@example.test',hash]);
         await db.execute("INSERT INTO identidades_profissionais (usuario_id,tipo_profissional,conselho_tipo,conselho_numero,conselho_uf,status_verificacao) VALUES (?,'Psicologia','CRP','008888','PR','suspensa')",[legacy.insertId]);
-        pool = require('../config/database');
         api = http.createServer(require('../server')); await listen(api,3000);
         const root = path.resolve(__dirname,'../../..');
         const express = require('express'); const staticApp = express();
@@ -137,6 +143,11 @@ test('fluxo integrado de identidade, revisão e revogação no MySQL 8 sintétic
                     await page.locator('#practice-provision-form button[type=submit]').click();
                     await page.getByRole('button',{name:'Confirmar',exact:true}).click();
                     await page.waitForURL('**/select-clinic.html');
+                    await login(page,email); await page.waitForURL('**/consultorio.html');
+                    const oldTokens = await page.evaluate(() => ({
+                        identity:sessionStorage.getItem('vitalis.identityToken'),
+                        clinic:sessionStorage.getItem('vitalis.clinicToken')
+                    }));
                     await review.selectOption('#professional-review-filter','verificada');
                     const verified = review.locator('article').filter({hasText:email});
                     await verified.waitFor(); await verified.getByLabel('Justificativa da verificação').fill('Suspensão sintética');
@@ -149,6 +160,14 @@ test('fluxo integrado de identidade, revisão e revogação no MySQL 8 sintétic
                     await suspended.getByRole('button',{name:'Verificar registro'}).click();
                     await review.getByRole('button',{name:'Confirmar',exact:true}).click();
                     await suspended.waitFor({state:'detached'});
+                    const revoked = await page.evaluate(async tokens => {
+                        const identity = await fetch('http://localhost:3000/api/profissionais/identidade',
+                            {headers:{Authorization:'Bearer '+tokens.identity}});
+                        const clinic = await fetch('http://localhost:3000/api/profissionais/capacidades',
+                            {headers:{Authorization:'Bearer '+tokens.clinic}});
+                        return [identity.status,clinic.status];
+                    },oldTokens);
+                    assert.deepEqual(revoked,[401,403]);
                     await login(page,email); await page.waitForURL('**/consultorio.html');
                     await page.getByText('Profissional Sintético',{exact:false}).first().waitFor();
                     if (viewport.width < 768) await page.getByRole('button',{name:'Abrir menu'}).click();
@@ -171,6 +190,25 @@ test('fluxo integrado de identidade, revisão e revogação no MySQL 8 sintétic
             await card.getByRole('button',{name:'Regularizar para revisão'}).click();
             await review.getByRole('button',{name:'Confirmar',exact:true}).click();
             await card.waitFor({state:'detached'});
+            await review.selectOption('#professional-review-filter','pendente');
+            const pending = review.locator('article').filter({hasText:'legado.browser@example.test'});
+            await pending.waitFor(); await pending.getByLabel('Justificativa da verificação').fill('Consulta independente sintética');
+            await pending.getByRole('button',{name:'Verificar registro'}).click();
+            await review.getByRole('button',{name:'Confirmar',exact:true}).click();
+            await review.getByText('A verificação do legado exige outro operador.').waitFor();
+            const second = await browser.newContext();
+            try {
+                const reviewerPage = await second.newPage();
+                await login(reviewerPage,'revisor.browser@example.test');
+                await reviewerPage.waitForURL('**/select-clinic.html');
+                await reviewerPage.goto(base+'/verificacao-profissionais.html');
+                const reviewCard = reviewerPage.locator('article').filter({hasText:'legado.browser@example.test'});
+                await reviewCard.waitFor();
+                await reviewCard.getByLabel('Justificativa da verificação').fill('Consulta independente sintética');
+                await reviewCard.getByRole('button',{name:'Verificar registro'}).click();
+                await reviewerPage.getByRole('button',{name:'Confirmar',exact:true}).click();
+                await reviewCard.waitFor({state:'detached'});
+            } finally { await second.close(); }
         } finally { await context.close(); }
     } finally {
         await browser?.close(); await close(web); await close(api);

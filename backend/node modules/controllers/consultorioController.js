@@ -1,6 +1,6 @@
 const pool = require('../config/database');
 const { professionalIdentity, professionalCapabilities, lockAndCheckRegistration } = require('../support/professional-identity');
-const { revokeProfessionalSessions } = require('../support/session-version');
+const { validIdentitySession, revokeProfessionalSessions } = require('../support/session-version');
 const { acquireProfessionalAgendaMutex } = require('../support/agenda-mutex');
 const { utcToLocal } = require('../support/clinic-time');
 
@@ -206,6 +206,10 @@ exports.createIdentity = async (req, res) => {
     try {
         connection = await pool.getConnection();
         await connection.beginTransaction();
+        if (!await validIdentitySession(connection, req.userId, req.auth?.authVersion, true)) {
+            await connection.rollback();
+            return res.status(401).json({ error: 'Sessão revogada. Entre novamente.' });
+        }
         if (!await lockAndCheckRegistration(connection, payload)) {
             await connection.rollback();
             return res.status(409).json({ error: 'Registro profissional já cadastrado.' });
@@ -237,7 +241,7 @@ exports.regularizeIdentity = async (req, res) => {
     const source = req.body?.fonte;
     const reason = typeof req.body?.justificativa === 'string' ? req.body.justificativa.trim() : '';
     const expected = payload?.councilType === 'CRP' ? 'CFP_CRP' : 'CFM_CRM';
-    if (!userId || !payload || source !== expected || reason.length < 5 || reason.length > 500)
+    if (!userId || !payload?.displayName || source !== expected || reason.length < 5 || reason.length > 500)
         return res.status(400).json({ error: 'Informe identidade, fonte oficial e justificativa.' });
     if (Number(req.userId) === userId)
         return res.status(403).json({ error: 'A própria identidade não pode ser regularizada.' });
@@ -245,6 +249,10 @@ exports.regularizeIdentity = async (req, res) => {
     try {
         connection = await pool.getConnection();
         await connection.beginTransaction();
+        if (!await validIdentitySession(connection, req.userId, req.auth?.authVersion, true)) {
+            await connection.rollback();
+            return res.status(401).json({ error: 'Sessão revogada. Entre novamente.' });
+        }
         const operatorId = await platformOperator(connection, req.userId, true);
         if (!operatorId) {
             await connection.rollback();
@@ -265,11 +273,19 @@ exports.regularizeIdentity = async (req, res) => {
         await connection.execute(`
             UPDATE identidades_profissionais SET tipo_profissional=?, conselho_tipo=?, conselho_numero=?,
               conselho_uf=?, profissao_codigo=?, conselho_regional=?, nome_exibicao=?,
-              registro_jurisdicao=?, registro_chave=?, registro_original=?, status_verificacao='pendente',
+              registro_jurisdicao=?, registro_chave=?, registro_original=?, regularizado_por_operador_id=?, status_verificacao='pendente',
               verificado_por_operador_id=NULL, verificado_em=NULL WHERE usuario_id=?
         `, [payload.professionalType, payload.councilType, payload.councilNumber, payload.councilState,
             payload.professionCode, payload.regional, payload.displayName, payload.jurisdiction,
-            payload.registrationKey, payload.originalNumber, userId]);
+            payload.registrationKey, payload.originalNumber, operatorId, userId]);
+        // Atualiza somente o perfil operacional do titular no consultório existente.
+        // IDs, vínculos, registros clínicos e snapshots históricos permanecem intactos.
+        await connection.execute(`
+            UPDATE profissionais p
+            JOIN consultorios_profissionais cp ON cp.clinica_id=p.clinica_id AND cp.titular_usuario_id=p.usuario_id
+            SET p.nome_exibicao=?, p.tipo_profissional=?, p.conselho_tipo=?, p.conselho_numero=?
+            WHERE cp.titular_usuario_id=?
+        `, [payload.displayName, payload.professionalType, payload.councilType, payload.councilNumber, userId]);
         await revokeProfessionalSessions(connection, userId);
         await connection.execute(`
             INSERT INTO auditoria_plataforma
@@ -302,6 +318,10 @@ exports.verifyIdentity = async (req, res) => {
     try {
         connection = await pool.getConnection();
         await connection.beginTransaction();
+        if (!await validIdentitySession(connection, req.userId, req.auth?.authVersion, true)) {
+            await connection.rollback();
+            return res.status(401).json({ error: 'Sessão revogada. Entre novamente.' });
+        }
         const operatorId = await platformOperator(connection, req.userId, true);
         if (!operatorId) {
             await connection.rollback();
@@ -309,7 +329,7 @@ exports.verifyIdentity = async (req, res) => {
         }
         const [identities] = await connection.execute(`
             SELECT ip.usuario_id, ip.status_verificacao, ip.profissao_codigo, ip.conselho_tipo,
-                   ip.conselho_numero, ip.conselho_uf, ip.conselho_regional, u.status AS usuario_status
+                   ip.conselho_numero, ip.conselho_uf, ip.conselho_regional, ip.regularizado_por_operador_id, u.status AS usuario_status
             FROM identidades_profissionais ip
             JOIN usuarios u ON u.id = ip.usuario_id
             WHERE ip.usuario_id = ? FOR UPDATE
@@ -327,6 +347,11 @@ exports.verifyIdentity = async (req, res) => {
             return res.status(409).json({ error: 'A identidade profissional já possui esta situação.' });
         }
         const identity = identities[0];
+        if (nextStatus === 'verificada' && identity.regularizado_por_operador_id != null
+            && Number(identity.regularizado_por_operador_id) === operatorId) {
+            await connection.rollback();
+            return res.status(403).json({ error: 'A verificação do legado exige outro operador.' });
+        }
         const source = req.body?.fonte;
         const reason = typeof req.body?.justificativa === 'string' ? req.body.justificativa.trim() : '';
         const expectedSource = identity.profissao_codigo === 'PSICOLOGIA' ? 'CFP_CRP'
@@ -413,6 +438,10 @@ exports.provision = async (req, res) => {
     try {
         connection = await pool.getConnection();
         await connection.beginTransaction();
+        if (!await validIdentitySession(connection, req.userId, req.auth?.authVersion, true)) {
+            await connection.rollback();
+            return res.status(401).json({ error: 'Sessão revogada. Entre novamente.' });
+        }
         const [users] = await connection.execute(`
             SELECT u.id, u.status, ip.tipo_profissional, ip.conselho_tipo,
                    ip.conselho_numero, ip.profissao_codigo, ip.status_verificacao

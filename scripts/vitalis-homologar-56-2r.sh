@@ -5,6 +5,8 @@ sha=${1:-}
 [[ $sha =~ ^[0-9a-f]{40}$ ]] || { echo 'Informe o SHA candidato completo.' >&2; exit 1; }
 repo=$(git rev-parse --show-toplevel)
 [[ $(git -C "$repo" rev-parse HEAD) == "$sha" ]] || { echo 'HEAD diferente do candidato.' >&2; exit 1; }
+command -v ss >/dev/null
+command -v curl >/dev/null
 command -v mysql >/dev/null
 command -v node >/dev/null
 command -v python3 >/dev/null
@@ -37,11 +39,22 @@ export DB_HOST=127.0.0.1 DB_PORT="$dbport" DB_USER="$dbuser" DB_PASSWORD="$dbpas
 export JWT_SECRET="$(node -p 'require("node:crypto").randomBytes(48).toString("hex")')"
 export PATIENT_CPF_ENCRYPTION_KEY="$(node -p 'require("node:crypto").randomBytes(32).toString("base64")')"
 export PATIENT_CPF_INDEX_KEY="$(node -p 'require("node:crypto").randomBytes(32).toString("base64")')"
-export PATIENT_CPF_KEY_ID=homologacao-56r MAIL_PROVIDER=disabled PORT=3000
+export PATIENT_CPF_KEY_ID=homologacao-56r MAIL_PROVIDER=disabled PORT=3000 HOST=127.0.0.1
+export VITALIS_LAB_EXPECT_DATABASE="$db" VITALIS_LAB_EXPECT_PORT="$dbport"
 export APP_PUBLIC_ORIGIN=http://127.0.0.1:5500
 cd "$dir/repo/backend/node modules"
 npm ci >"$dir/npm-ci.log" 2>&1
+node -e "const p=require('./config/database');require('./support/lab-database-check').checkLabDatabase(p).then(r=>console.log(r)).finally(()=>p.end()).catch(()=>process.exitCode=1)" >"$dir/preflight.log" 2>&1
 npm run db:migrate >"$dir/migrations.log" 2>&1
+node server.js >"$dir/api.log" 2>&1 & api=$!
+trap 'kill "$api" ${web:-} 2>/dev/null || true' EXIT INT TERM
+ready=0
+for attempt in {1..60}; do
+    kill -0 "$api" 2>/dev/null || { echo 'API não iniciou.' >&2; exit 1; }
+    if curl --silent --fail --max-time 1 http://127.0.0.1:3000/__vitalis_lab_ready >/dev/null; then ready=1; break; fi
+    sleep 1
+done
+[[ $ready == 1 ]] || { echo 'API sem prontidão.' >&2; exit 1; }
 export VITALIS_FIXTURE_PASSWORD="$(node -p 'require("node:crypto").randomBytes(18).toString("hex")')"
 node <<'NODE'
 const pool=require('./config/database');
@@ -55,9 +68,13 @@ const bcrypt=require('bcryptjs');
 NODE
 printf 'Operador: operador.homologacao@example.test\nSenha: %s\nBanco: %s\nSHA: %s\n' "$VITALIS_FIXTURE_PASSWORD" "$db" "$sha" >"$dir/acesso-local.txt"
 unset VITALIS_FIXTURE_PASSWORD
-node server.js >"$dir/api.log" 2>&1 & api=$!
 python3 -m http.server 5500 --bind 127.0.0.1 --directory "$dir/repo" >"$dir/web.log" 2>&1 & web=$!
-trap 'kill "$api" "$web" 2>/dev/null || true' EXIT INT TERM
+for attempt in {1..30}; do
+    kill -0 "$web" 2>/dev/null || { echo 'Servidor web não iniciou.' >&2; exit 1; }
+    if curl --silent --fail --max-time 1 http://127.0.0.1:5500/login.html >/dev/null; then break; fi
+    sleep 1
+done
+curl --silent --fail --max-time 2 http://127.0.0.1:5500/login.html >/dev/null
 echo "Abra http://127.0.0.1:5500/login.html"
 echo "Evidências e acesso sintético em $dir. Banco novo: $db"
 echo 'Ctrl+C encerra os servidores. Banco e arquivos ficam preservados para inspeção.'

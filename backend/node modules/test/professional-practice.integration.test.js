@@ -7,6 +7,7 @@ const mysql = require('mysql2/promise');
 const { loadDatabaseConfig } = require('../scripts/db/config');
 const { runMigrations } = require('../scripts/db/migrator');
 const { verifyWeeklyLocationRegression } = require('../support/weekly-location-regression');
+const { verifyPatientRoutes } = require('../support/patient-route-security-integration');
 const { verifyIdentityUpgrade, verifyIdentitySecurity } = require('../support/identity-security-integration');
 const { verifyProfessionalIdentity } = require('../support/professional-identity-regression');
 const {
@@ -90,7 +91,7 @@ async function registerAndVerifyProfessional(connection, controllers, operatorUs
     assert.equal(Number(before.total), 0);
     const verification = response();
     await controllers.practice.verifyIdentity({
-        userId: operatorUserId,
+        userId: operatorUserId, auth: {authVersion:1},
         params: { userId: String(user.id) },
         body: { status_verificacao: 'verificada', fonte: 'CFM_CRM', justificativa: 'Consulta sintética autorizada' }
     }, verification);
@@ -141,7 +142,8 @@ test('MySQL 8 valida fluxo completo, concorrência, rollback e isolamento de con
             team: require('../controllers/equipeController')
         };
         const operator = await createOperator(setup, 'm3');
-        await verifyIdentitySecurity({connection:setup, controllers, operatorUserId:operator.userId, legacyUserId});
+        const reviewer = await createOperator(setup, 'reviewer56r');
+        await verifyIdentitySecurity({connection:setup, controllers, operatorUserId:operator.userId, reviewerUserId:reviewer.userId, legacyUserId});
         const ownerA = await registerAndVerifyProfessional(
             setup, controllers, operator.userId, 'a'
         );
@@ -154,8 +156,8 @@ test('MySQL 8 valida fluxo completo, concorrência, rollback e isolamento de con
         };
         const first = response(); const concurrent = response();
         await Promise.all([
-            controllers.practice.provision({ userId: ownerA, body: payloadA }, first),
-            controllers.practice.provision({ userId: ownerA, body: payloadA }, concurrent)
+            controllers.practice.provision({ userId: ownerA, auth:{authVersion:1}, body: payloadA }, first),
+            controllers.practice.provision({ userId: ownerA, auth:{authVersion:1}, body: payloadA }, concurrent)
         ]);
         assert.deepEqual([first.statusCode, concurrent.statusCode].sort(), [201, 409]);
         const clinicA = Number((first.statusCode === 201 ? first : concurrent).body.id);
@@ -180,7 +182,7 @@ test('MySQL 8 valida fluxo completo, concorrência, rollback e isolamento de con
         await setup.query(`ALTER TABLE consultorios_profissionais
             ADD CONSTRAINT chk_consultorio_rollback_teste CHECK (titular_usuario_id <> ${ownerB})`);
         const failed = response();
-        await controllers.practice.provision({ userId: ownerB, body: {
+        await controllers.practice.provision({ userId: ownerB, auth:{authVersion:1}, body: {
             nome: 'Consultório Rollback', slug: 'consultorio-rollback',
             timezone: 'America/Sao_Paulo', nome_exibicao: 'Profissional B'
         } }, failed);
@@ -193,7 +195,7 @@ test('MySQL 8 valida fluxo completo, concorrência, rollback e isolamento de con
             DROP CHECK chk_consultorio_rollback_teste`);
 
         const second = response();
-        await controllers.practice.provision({ userId: ownerB, body: {
+        await controllers.practice.provision({ userId: ownerB, auth:{authVersion:1}, body: {
             nome: 'Consultório B', slug: 'consultorio-b', timezone: 'America/Manaus',
             nome_exibicao: 'Profissional B'
         } }, second);
@@ -803,6 +805,10 @@ test('MySQL 8 valida fluxo completo, concorrência, rollback e isolamento de con
             SELECT COUNT(*) AS total FROM pacientes WHERE clinica_id = ?
         `, [clinicB]);
         assert.equal(Number(isolatedPatients.total), 0);
+        await verifyPatientRoutes({db:setup,auth:controllers.auth,practiceId:clinicA,ownerId:ownerA,
+            professionalId:Number(ownerProfile.profissional_id),specialtyId:Number(specialty.body.id),
+            locationId:Number(locationA.body.id),date:localDate,secretaryId:Number(activeSecretary.usuario_id),
+            otherProfessionalId:ownerB});
         await verifyProfessionalIdentity({ setup, controllers, operatorId: operator.userId, response });
         await verifyWeeklyLocationRegression({
             setup, config, pool, controllers, clinicId: clinicB, ownerId: ownerB,

@@ -50,9 +50,24 @@ async function lockAndCheckRegistration(connection, identity, excludeUserId = 0)
         if (row.registro_chave && row.registro_jurisdicao)
             return row.registro_chave === identity.registrationKey && row.registro_jurisdicao === identity.jurisdiction;
         const jurisdiction = row.conselho_regional || (identity.councilType === 'CRM' ? row.conselho_uf : null);
-        const number = registrationNumber(row.conselho_numero, identity.councilType, jurisdiction);
-        // CRP legado sem regional é ambíguo e exige revisão antes de reutilizar o número.
-        return (number?.key || clean(row.conselho_numero, 40)) === identity.registrationKey
+        const raw = clean(row.conselho_numero, 40);
+        if (!raw) return false;
+        if (identity.councilType === 'CRP' && !jurisdiction) {
+            // Um legado sem regional pode conter o prefixo explícito ou somente o número.
+            // O formato 08/000123 também pode ser uma inscrição com separador.
+            const prefixed = raw.match(/^(?:CRP-)?(\d{2})\/(\d{1,12}(?:[-/]\d{1,6})?)$/);
+            if (prefixed && REGIONALS.has(prefixed[1]) && prefixed[2] === identity.registrationKey) {
+                return prefixed[1] === identity.jurisdiction;
+            }
+            return raw === identity.registrationKey;
+        }
+        if (identity.councilType === 'CRM' && !jurisdiction) {
+            const prefixed = raw.match(/^CRM-([A-Z]{2}) (.+)$/);
+            if (prefixed && UFS.has(prefixed[1]) && prefixed[2] === identity.registrationKey)
+                return prefixed[1] === identity.jurisdiction;
+        }
+        const number = registrationNumber(raw, identity.councilType, jurisdiction);
+        return (number?.key || raw) === identity.registrationKey
             && (!jurisdiction || jurisdiction === identity.jurisdiction);
     });
 }

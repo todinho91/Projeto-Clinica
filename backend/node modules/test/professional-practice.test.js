@@ -25,14 +25,14 @@ function response() {
 
 function connection(execute) {
     return {
-        execute, beginTransaction: async () => {}, commit: async () => {},
+        execute: async (sql, params) => /SELECT auth_versao FROM usuarios/.test(sql) ? [[{auth_versao:1}]] : execute(sql, params), beginTransaction: async () => {}, commit: async () => {},
         rollback: async () => {}, release() {}
     };
 }
 
 function provisionRequest(overrides = {}) {
     return {
-        userId: 7,
+        userId: 7, auth:{authVersion:1},
         body: {
             nome: 'Consultório Dra. Ana', slug: 'consultorio-dra-ana',
             timezone: 'America/Sao_Paulo', nome_exibicao: 'Dra. Ana'
