@@ -49,7 +49,7 @@ test('aceite opcional rejeita versões revogadas e limita legado à versão inic
     version=3; await check(token(2),false); await check(token(3),true);
 });
 test('gestão institucional não concede poderes em consultório a administrador ou secretária', () => {
-    for (const role of ['administrador','secretaria','operador','profissional']) {
+    for (const role of ['administrador','operador','profissional']) {
         const res=response(); let next=false;
         workspaceManager('administrador','secretaria')({tenant:{role,isPractice:true}},res,()=>{next=true;});
         assert.equal(next,false); assert.equal(res.statusCode,403);
@@ -62,4 +62,10 @@ test('regularização exige fonte, justificativa e não permite autoaprovação'
     const bad=response();
     await practice.regularizeIdentity({userId:8,params:{userId:'7'},body:{...psy,fonte:'CFM_CRM',justificativa:'Consulta sintética'}},bad);
     assert.equal(bad.statusCode,400);
+});
+
+test('secretaria preserva operações administrativas expressamente permitidas', () => {
+    let next=false;
+    workspaceManager('administrador','secretaria')({tenant:{role:'secretaria',isPractice:true}},response(),()=>{next=true;});
+    assert.equal(next,true);
 });

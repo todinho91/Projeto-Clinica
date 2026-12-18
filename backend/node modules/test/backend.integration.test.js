@@ -101,6 +101,7 @@ test('backend seleciona tenant e bloqueia paciente de outra clínica no MySQL 8'
         const selectionResponse = response();
         await authController.selectClinic({
             userId: identityRequest.userId,
+            auth: identityRequest.auth,
             body: { clinica_id: aurora.id }
         }, selectionResponse);
         assert.equal(selectionResponse.statusCode, 200);
