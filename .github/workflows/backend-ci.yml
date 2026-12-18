@@ -12,7 +12,6 @@ on:
       - "agenda.html"
       - "calendario.html"
       - "css/calendar-premium.css"
-      - "calendario.html"
       - "disponibilidade.html"
       - "js/main.js"
       - "css/dashboard.css"
@@ -203,7 +202,7 @@ jobs:
       - run: npm ci
       - name: Install isolated Chromium test dependency
         run: |
-          npm install --prefix "$RUNNER_TEMP/vitalis-browser" --no-save --package-lock=false playwright@1.56.1 bootstrap@5.3.3 bootstrap-icons@1.11.3
+          npm install --prefix "$RUNNER_TEMP/vitalis-browser" --no-save --package-lock=false playwright@1.56.1
           "$RUNNER_TEMP/vitalis-browser/node_modules/.bin/playwright" install --with-deps chromium
       - name: Browser synthetic E2E against real MySQL API
         run: |
@@ -236,7 +235,7 @@ jobs:
       - run: npm ci
       - name: Install isolated Playwright Chromium
         run: |
-          npm install --prefix "$RUNNER_TEMP/vitalis-browser" --no-save --package-lock=false playwright@1.56.1
+          npm install --prefix "$RUNNER_TEMP/vitalis-browser" --no-save --package-lock=false playwright@1.56.1 bootstrap@5.3.3 bootstrap-icons@1.11.3
           "$RUNNER_TEMP/vitalis-browser/node_modules/.bin/playwright" install --with-deps chromium
       - name: Run synthetic agenda booking and responsive checks
         run: VITALIS_BROWSER_ASSETS="$RUNNER_TEMP/vitalis-browser/node_modules" VITALIS_PLAYWRIGHT_MODULE="$RUNNER_TEMP/vitalis-browser/node_modules/playwright" node --test test/agenda-browser.test.js
