@@ -69,3 +69,40 @@ test('secretaria preserva operações administrativas expressamente permitidas',
     workspaceManager('administrador','secretaria')({tenant:{role:'secretaria',isPractice:true}},response(),()=>{next=true;});
     assert.equal(next,true);
 });
+
+test('rotas reais respeitam papel, titularidade e capacidades do contexto', async t => {
+    const app = require('../server');
+    let role='secretaria', practiceContext=true, owner=false;
+    t.mock.method(pool,'execute',async sql => {
+        if (/FROM clinica_usuarios cu/.test(sql)) return [[{
+            clinica_id:20,papel:role,sessao_versao:1,clinica_nome:'Consultório sintético',
+            consultorio_id:practiceContext?20:null,consultorio_titular_usuario_id:owner?7:8,
+            identidade_profissional_status:'verificada',identidade_vinculo_status:owner?'verificada':null,
+            consultorio_titular:owner?1:0,gerenciar_disponibilidade:0
+        }]];
+        if (/SELECT profissao_codigo, status_verificacao/.test(sql))
+            return [[{profissao_codigo:'PSICOLOGIA',status_verificacao:'verificada'}]];
+        if (/FROM especialidades e/.test(sql)) return [[]];
+        if (/FROM clinicas WHERE id/.test(sql)) return [[{id:20,nome:'Sintético',status:'ativa'}]];
+        throw Error('Consulta inesperada no teste');
+    });
+    const server=app.listen(0,'127.0.0.1');
+    await new Promise(resolve=>server.once('listening',resolve));
+    t.after(()=>server.close());
+    const base='http://127.0.0.1:'+server.address().port;
+    const token=jwt.sign({sub:'7',token_type:'clinic',clinic_id:20,membership_version:1},jwtSecret);
+    const get=path=>fetch(base+'/api'+path,{headers:{Authorization:'Bearer '+token}});
+    assert.equal((await get('/especialidades/gestao')).status,200);
+    assert.equal((await get('/clinica/configuracoes')).status,403);
+    let capabilities=await (await get('/profissionais/capacidades')).json();
+    assert.equal(capabilities.disponiveis.gerenciar_consultorio,false);
+    role='profissional'; owner=true;
+    assert.equal((await get('/especialidades/gestao')).status,200);
+    capabilities=await (await get('/profissionais/capacidades')).json();
+    assert.equal(capabilities.disponiveis.gerenciar_consultorio,true);
+    assert.ok(capabilities.futuros.includes('medical_records'));
+    role='administrador'; owner=false;
+    assert.equal((await get('/clinica/configuracoes')).status,403);
+    practiceContext=false;
+    assert.equal((await get('/clinica/configuracoes')).status,200);
+});
