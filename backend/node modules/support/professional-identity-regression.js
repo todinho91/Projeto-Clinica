@@ -66,5 +66,30 @@ async function verifyProfessionalIdentity({ setup, controllers, operatorId, resp
     const [[audit]] = await setup.execute(
         'SELECT COUNT(*) AS total FROM verificacoes_identidade_profissional WHERE usuario_id=?', [userId]);
     assert.equal(Number(audit.total), 3);
+    const [[current]] = await setup.execute('SELECT auth_versao FROM usuarios WHERE id=?',[userId]);
+    const selection = response();
+    const [, suspension] = await Promise.all([
+        controllers.auth.selectClinic({userId,auth:{authVersion:Number(current.auth_versao)},
+            body:{clinica_id:clinicId}},selection),
+        verify('suspensa','ADMINISTRATIVA')
+    ]);
+    if (suspension.statusCode === 409)
+        assert.equal((await verify('suspensa','ADMINISTRATIVA')).statusCode,200);
+    else assert.equal(suspension.statusCode,200);
+    assert.ok([200,401,403,409].includes(selection.statusCode));
+    if (selection.statusCode === 200) {
+        const authenticate = require('../middleware/auth');
+        const request = {headers:{authorization:'Bearer '+selection.body.token}};
+        authenticate(request,response(),()=>{});
+        const revoked = response(); let permitted=false;
+        await tenant(request,revoked,()=>{permitted=true;});
+        assert.equal(permitted,false); assert.equal(revoked.statusCode,403);
+    }
+    assert.equal((await verify('verificada','CFP_CRP')).statusCode,200);
+    const stale = response();
+    await controllers.auth.selectClinic({userId,auth:{authVersion:Number(current.auth_versao)},
+        body:{clinica_id:clinicId}},stale);
+    assert.equal(stale.statusCode,401);
+
 }
 module.exports = { verifyProfessionalIdentity };

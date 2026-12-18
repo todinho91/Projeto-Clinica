@@ -366,6 +366,8 @@ exports.verifyIdentity = async (req, res) => {
         return res.status(200).json({ message: 'Verificação profissional atualizada.' });
     } catch (error) {
         if (connection) await connection.rollback().catch(() => {});
+        if (['ER_LOCK_DEADLOCK','ER_LOCK_WAIT_TIMEOUT'].includes(error.code))
+            return res.status(409).json({ error: 'Identidade alterada em paralelo. Tente novamente.' });
         logFailure('identity_verify', error);
         return res.status(500).json({ error: 'Erro ao atualizar verificação profissional.' });
     } finally { connection?.release(); }
