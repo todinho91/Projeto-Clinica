@@ -52,7 +52,7 @@ async function verifyPatientRoutes({db,auth,practiceId,ownerId,professionalId,sp
                 assert.equal((await request(t,'/pacientes/gestao')).status,403);
                 assert.equal((await request(t,'/clinica/configuracoes')).status,403);
                 const query=new URLSearchParams({profissional_id:context.professional,especialidade_id:context.specialty,
-                    data,duracao_minutos:30,...(context.location?{consultorio_local_id:context.location}:{})});
+                    data:date,duracao_minutos:30,...(context.location?{consultorio_local_id:context.location}:{})});
                 assert.equal((await request(t,'/consultas/horarios?'+query)).status,200);
             }
             assert.equal((await request(secretary,'/consultas/contexto')).status,200);
