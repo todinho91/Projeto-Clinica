@@ -217,3 +217,33 @@
     .vitalis-calendar-timeline.is-week .vitalis-calendar-timeline-row:not(.has-selected-appointments):not(.vitalis-calendar-timeline-header) { display: none; }
     .vitalis-calendar-week-empty { display: block; margin: 1rem; color: var(--cal-muted); }
 }
+
+/* Reorganize the toolbar when the panel is narrower than the viewport. */
+@container (min-width: 601px) and (max-width: 850px) {
+    .vitalis-calendar-page .vitalis-calendar-toolbar {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        gap: .6rem 1rem;
+    }
+    .vitalis-calendar-page .vitalis-calendar-toolbar h2 {
+        grid-column: 1 / -1;
+        grid-row: 1;
+        text-align: left;
+    }
+    .vitalis-calendar-page .vitalis-calendar-navigation {
+        grid-column: 1;
+        grid-row: 2;
+    }
+    .vitalis-calendar-page .vitalis-calendar-views {
+        grid-column: 2;
+        grid-row: 2;
+        min-width: 0;
+        width: 100%;
+    }
+    .vitalis-calendar-page .vitalis-calendar-views > .btn {
+        flex: 1 1 0;
+        min-width: 0;
+        padding-inline: .35rem;
+        white-space: nowrap;
+    }
+}

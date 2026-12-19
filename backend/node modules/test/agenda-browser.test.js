@@ -304,6 +304,26 @@ test('Playwright calendário premium: detalhes, fusos e painel responsivo', { sk
     assert.equal(await page.locator('#calendar-zone-id').textContent(), 'America/Sao_Paulo');
     for (const viewport of viewports) {
         await page.setViewportSize(viewport);
+        const controls = await page.locator('.vitalis-calendar-panel').evaluate(panel => {
+            const bounds = element => {
+                const { left, right, top, bottom, width, height } = element.getBoundingClientRect();
+                return { left, right, top, bottom, width, height };
+            };
+            return {
+                panel: bounds(panel),
+                toolbar: bounds(panel.querySelector('.vitalis-calendar-toolbar')),
+                buttons: [...panel.querySelectorAll('[data-calendar-view]')].map(bounds)
+            };
+        });
+        assert.equal(controls.buttons.length, 4);
+        for (const [index, button] of controls.buttons.entries()) {
+            for (const [name, area] of [['painel', controls.panel], ['barra', controls.toolbar]]) {
+                assert.ok(button.width > 0 && button.height > 0
+                    && button.left >= area.left - 1 && button.right <= area.right + 1
+                    && button.top >= area.top - 1 && button.bottom <= area.bottom + 1,
+                `botão ${index} fora do ${name} em ${viewport.width}px: ${JSON.stringify(controls)}`);
+            }
+        }
         if (process.env.AGENDA_SCREENSHOT_DIR) {
             await fs.mkdir(process.env.AGENDA_SCREENSHOT_DIR, { recursive: true });
             await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
