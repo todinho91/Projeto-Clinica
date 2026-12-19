@@ -4,11 +4,15 @@ Histórico das entregas integradas ao repositório. A ordem segue as integraçõ
 
 ## Não publicado
 
-- Calendário profissional com apresentação revisada para dia, semana, mês e lista, detalhes em painel responsivo e nomes de fuso em português.
-- Semana com sete colunas no desktop, linha do tempo por horário e seleção compacta de dias em telas menores. Filtros recolhíveis e limpeza da agenda após falha ou expiração da atualização.
-- O identificador IANA e a conversão temporal permanecem preservados. A entrega aguarda auditoria e homologação visual.
+- Planejamento financeiro 56-FIN-A em revisão na ADR-007. Nenhuma funcionalidade financeira foi ativada.
 
 ## Entregas integradas
+
+### Calendário profissional — PR #87
+
+- Visões responsivas de dia, semana, mês e lista, linha do tempo, detalhes e filtros recolhíveis.
+- Relógio com nomes de fuso dinâmicos e IANA preservado na lógica. Homologação visual e CI pós-merge #234 aprovados.
+
 
 ### Identidade profissional — PR #85
 
