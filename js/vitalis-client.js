@@ -468,6 +468,80 @@
         throw invalid();
     }
 
+    function calendarTimelineHours(items) {
+        let first = 8, last = 18;
+        for (const item of items) {
+            const start = Number(item.inicio_local?.slice(11, 13));
+            const end = Number(item.fim_local?.slice(11, 13));
+            if (!Number.isInteger(start) || start < 0 || start > 23) continue;
+            first = Math.min(first, start);
+            if (item.fim_local?.slice(0, 10) !== item.inicio_local?.slice(0, 10)) last = 24;
+            else if (Number.isInteger(end)) last = Math.max(last, Math.min(24, end + 1));
+        }
+        return Array.from({ length: last - first }, (_, index) => first + index);
+    }
+
+    async function calendarRequestWithTimeout(operation, { signal, timeoutMs = 10000 } = {}) {
+        const controller = new AbortController();
+        let timedOut = false;
+        const cancel = () => controller.abort();
+        if (signal?.aborted) cancel();
+        else signal?.addEventListener('abort', cancel, { once: true });
+        let rejectOnAbort;
+        const stopped = new Promise((_, reject) => {
+            rejectOnAbort = () => reject(new Error(timedOut
+                ? 'A atualização da agenda excedeu o tempo limite. Tente novamente.'
+                : 'Atualização da agenda cancelada.'));
+            if (controller.signal.aborted) rejectOnAbort();
+            else controller.signal.addEventListener('abort', rejectOnAbort, { once: true });
+        });
+        const timer = setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
+        try {
+            if (controller.signal.aborted) return await stopped;
+            return await Promise.race([operation(controller.signal), stopped]);
+        } finally {
+            clearTimeout(timer);
+            signal?.removeEventListener('abort', cancel);
+            controller.signal.removeEventListener('abort', rejectOnAbort);
+        }
+    }
+
+    function calendarTimeZoneName(zone) {
+        const names = {
+            'America/Sao_Paulo': 'Brasília',
+            'America/Fortaleza': 'Fortaleza',
+            'America/Recife': 'Recife',
+            'America/Bahia': 'Salvador',
+            'America/Belem': 'Belém',
+            'America/Manaus': 'Manaus',
+            'America/Cuiaba': 'Cuiabá',
+            'America/Campo_Grande': 'Campo Grande',
+            'America/Porto_Velho': 'Porto Velho',
+            'America/Boa_Vista': 'Boa Vista',
+            'America/Rio_Branco': 'Rio Branco',
+            'America/Eirunepe': 'Eirunepé',
+            'America/Noronha': 'Fernando de Noronha'
+        };
+        if (!zone) return 'Fuso não informado';
+        if (names[zone]) return names[zone];
+        try {
+            return new Intl.DateTimeFormat('pt-BR', {
+                timeZone: zone, timeZoneName: 'long'
+            }).formatToParts(new Date()).find(part => part.type === 'timeZoneName')?.value || zone;
+        } catch { return zone; }
+    }
+
+    // The API already converts both instants to the active calendar timezone.
+    function calendarTimeRange(start, end) {
+        if (!start || !end) return 'Horário não informado';
+        const startTime = start.slice(11, 16);
+        const endTime = end.slice(11, 16);
+        if (start.slice(0, 10) === end.slice(0, 10)) return `${startTime}–${endTime}`;
+        const [year, month, day] = end.slice(0, 10).split('-');
+        const date = `${day}/${month}${year !== start.slice(0, 4) ? '/' + year : ''}`;
+        return `${startTime}–${endTime} (dia ${date})`;
+    }
+
     function personalCalendarDays(items, dates) {
         return items.flatMap(item => {
             if (!item.bloqueio_pessoal) return [item];
@@ -520,6 +594,10 @@
         dashboardForRole,
         dashboardAgenda,
         loadPersonalCalendar,
+        calendarTimeZoneName,
+        calendarRequestWithTimeout,
+        calendarTimelineHours,
+        calendarTimeRange,
         personalCalendarDays,
         dashboardSummary,
         practiceDashboardSummary,

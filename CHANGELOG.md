@@ -4,7 +4,9 @@ Histórico das entregas integradas ao repositório. A ordem segue as integraçõ
 
 ## Não publicado
 
-- Nenhuma alteração de produto registrada nesta seção.
+- Calendário profissional com apresentação revisada para dia, semana, mês e lista, detalhes em painel responsivo e nomes de fuso em português.
+- Semana com sete colunas no desktop, linha do tempo por horário e seleção compacta de dias em telas menores. Filtros recolhíveis e limpeza da agenda após falha ou expiração da atualização.
+- O identificador IANA e a conversão temporal permanecem preservados. A entrega aguarda auditoria e homologação visual.
 
 ## Entregas integradas
 
