@@ -1,43 +1,45 @@
 # Plano incremental e critérios de aceite
 
-Referência [ADR-007](../adr/ADR-007-financeiro-profissional.md). Todas as etapas abaixo exigem autorização própria. Nenhum teste de banco ou migration foi executado na etapa documental.
+Referência [ADR-007](../adr/ADR-007-financeiro-profissional.md). Cada etapa exige autorização própria. Nenhum teste de banco ou migration foi executado nesta etapa documental.
 
 ## Sequência
 
-1. Revisar política de escopo, limites monetários, datas retroativas, retenção, papéis e contratos. Aprovar a ADR e as decisões pendentes.
-2. Propor migration aditiva após a 020, com FKs compostas, índices, checksums e detecção de DDL parcial. Testar instalação nova e upgrade sintético 020 → próxima versão em MySQL 8 descartável. Não aplicar em bancos existentes.
-3. Implementar obrigações, baixas, estornos, idempotência e auditoria em transações. Incluir autorização por rota e revalidação sob lock. Validar concorrência antes de disponibilizar escrita.
-4. Implementar delegações e conciliação manual, filtros, paginação e relatórios. Testar revogação concorrente e isolamento de locais.
-5. Entregar interface responsiva web com estados vazio, pendente, parcial, quitado e estornado, valores BRL legíveis, filtros e confirmação acessível de estorno. Usar identidade visual do calendário, navegação por teclado e mensagens recuperáveis. Mostrar data/fuso e nunca confundir situação clínica com financeira. Titular opera sem secretária.
-6. Exportação segura e homologação sintética com Playwright em 360, 390, 768, 1024 e 1366 px. Revisar privacidade, operação, backups e restauração. A liberação comercial depende de gates próprios.
+1. Aprovar limites, escopos, retenção, retroatividade, fechamento e contratos.
+2. Propor migration aditiva após a 020, com FKs compostas, índices, checksums e detecção de DDL parcial. Testar instalação e upgrade sintéticos em MySQL 8 descartável.
+3. Implementar obrigações, revisões, operações persistentes, baixas, estornos e auditoria em transações. Validar concorrência e recuperação após timeout.
+4. Implementar delegações por capacidade e local, revogação, conciliação manual, filtros, relatórios e exportação temporária.
+5. Entregar interface responsiva web com estados vazio, pendente, parcial, quitado e estornado, valores BRL legíveis, filtros e confirmação acessível de correções. Mostrar datas, fuso e situação financeira separada da clínica. Titular opera sozinho.
+6. Homologar com Playwright em 360, 390, 768, 1024 e 1366 px. Revisar privacidade, operação, backups e restauração antes de qualquer ativação.
 
 ## Matriz de testes planejados
 
 | Cenário | Aceite |
 | --- | --- |
-| Valores 10000, baixa 3333 e 6667 | Saldo zero exato; caixa +10000, sem arredondamento. |
-| Despesa parcial e estorno parcial | Saída e entrada inversa corretas; saldo a pagar reabre. |
-| Estorno duplicado ou superior à baixa | Uma única reversão válida; rejeitar excesso sem efeito parcial. |
-| Duas baixas concorrentes | Locks permitem somente o total devido. Verificar movimentos e auditoria persistidos. |
-| Mesma chave e corpo, resposta perdida | Repetição não duplica; corpo diferente retorna 409. |
-| Falha de auditoria, deadlock ou timeout | Rollback integral, conflito recuperável, sem saldo ou chave órfãos. |
-| IDs de outro tenant ou local | 404 ou 403 sem dados; nenhuma escrita cruzada. |
-| Titular sem secretaria | Pode operar, consultar e exportar o próprio espaço. |
-| Secretaria sem delegação ou revogada durante escrita | Acesso negado e nenhum efeito após revogação efetiva. |
-| Secretaria com baixa e sem estorno/exportação | Apenas capacidades concedidas; nenhuma leitura clínica ou de terceiros. |
-| Paciente, operador e administrador institucional | Sem acesso ao financeiro individual. Testar rotas reais. |
-| Consulta cancelada ou reagendada | Nenhuma alteração automática do caixa; origem única e revisão explícita. |
-| Fuso, meia-noite e mudança de offset | Intervalos civis corretos em UTC, sem dupla contagem; vencimentos preservados. |
-| Relatório e exportação | Totais reproduzíveis, recorte autorizado, fórmulas CSV neutralizadas, download revogado negado. |
-| Upgrade e restauração | Preservar consultas, locais, pacientes, prontuários, referências e checksums; detectar DDL parcial. |
-| Navegação responsiva | Foco, teclado, contraste, ausência de corte e ações acessíveis nas cinco larguras. |
-| Assinatura SaaS | Nenhum lançamento de consultório altera cobrança ou direitos clínicos. |
+| Baixa 3333 e 6667 sobre 10000 | Saldo zero exato, caixa +10000. Rejeitar acima de 10000000 centavos por lançamento. |
+| Autorização de cartão e efetivação | Só a efetivação manual entra no caixa. Taxa como despesa separada sem dupla contagem. |
+| Despesa parcial e estorno | Saída e entrada inversa corretas, saldo a pagar reabre. |
+| Repetição após expiração da chave | Mesmo ID persistente não duplica despesa, baixa ou estorno. Hash diferente retorna 409. |
+| Novo ID para despesa semelhante | Sinalizar possível duplicidade sem mesclar automaticamente. |
+| Duas baixas ou estornos concorrentes | Locks limitam ao saldo. Verificar conexões independentes, movimentos e auditoria persistidos. |
+| Correção de obrigação cancelada ou incorreta | Cadeia preservada, uma origem de consulta e uma revisão vigente, sem editar movimentos. Rollback de falha intermediária. |
+| Falha de auditoria, deadlock ou timeout | Rollback integral, sem efeito ou operação órfã. Repetição usa o mesmo ID. |
+| Delegação por local e capacidade | Sem acesso a local não concedido, registros sem local ou totais externos. FKs rejeitam vínculo de outro tenant. |
+| Revogação ou suspensão concorrente | Nenhuma escrita após revogação efetiva. Sessão antiga e download negados; reativação não restaura delegação. |
+| Titular sem secretaria | Pode operar e consultar o próprio espaço. Paciente, operador e administrador institucional não recebem acesso. |
+| Espaço inativo ou titular suspenso | Bloquear acesso ordinário, preservar histórico e não confundir suspensão comercial. |
+| Consulta cancelada ou reagendada | Nenhum efeito automático no caixa; origem única e revisão explícita. |
+| Competência, vencimento e efetivação | Bases distintas, referência e corte reproduzíveis. Retroatividade só pelo titular com justificativa. |
+| Fuso alterado, meia-noite e offset | Preservar data civil e fuso históricos; identificar ajuste posterior ao fechamento. |
+| Relatório e CSV | Totais reproduzíveis, recorte autorizado, fórmulas neutralizadas e exportação revogada negada. |
+| Upgrade e restauração | Preservar pacientes, consultas, prontuários e referências, detectar DDL parcial e checksums. |
+| Interface e assinatura SaaS | Foco e ações acessíveis nas cinco larguras. Nenhum lançamento altera cobrança ou direitos clínicos. |
 
-Usar somente dados sintéticos e bancos novos descartáveis. Os testes de autorização devem exercer HTTP e os de concorrência devem usar conexões independentes e conferir o estado persistido. Reexecutar regressões de pacientes, agenda, profissionais, prontuário e segurança. O CI verde auxilia a revisão e a homologação visual e operacional continua necessária.
+Usar dados sintéticos e bancos novos descartáveis. Testar autorização por HTTP e concorrência com conexões independentes. Reexecutar regressões de pacientes, agenda, profissionais e prontuário. CI e homologação visual continuam necessários.
 
 ## Riscos e decisões abertas
 
-- Regras de competência, retroatividade, fechamento de períodos, taxas de cartão e despesas parceladas precisam de aprovação. O primeiro recorte usa caixa manual e obrigações simples.
-- Definir duração de idempotência e exportações, limites de filtros, retenção, recuperação e políticas de acesso a backups.
-- Validar política de guarda, direitos de acesso e exigências profissionais, fiscais e de privacidade antes de dados reais. Não há conformidade jurídica ou contábil comprovada.
-- Revisar dependências de #22 e #23 e a fronteira com #24 antes de implementar. As issues permanecem abertas.
+- Aprovar retenção de identificadores mínimos, exportações e histórico, inclusive descarte e rejeição de replays antigos.
+- Definir fechamento, reabertura, classificação de taxas e limites operacionais de retroatividade. Correções retroativas exigem revisão de relatórios afetados.
+- Definir recuperação excepcional de acesso suspenso, guarda, backups e restauração. Validar requisitos fiscais, profissionais e de privacidade antes de dados reais.
+- IDs diferentes para intenções manuais iguais podem gerar duplicidade sem confirmação humana. Não há garantia de conciliação bancária.
+- Revisar a fronteira da #24. As issues permanecem abertas e não há conformidade jurídica ou contábil comprovada.

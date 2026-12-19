@@ -1,54 +1,61 @@
 # Contratos financeiros propostos
 
-Referência [ADR-007](../adr/ADR-007-financeiro-profissional.md). Estes endpoints são propostas, ainda inexistentes. Prefixo sugerido `/api/financeiro/v1`. O cliente web e o futuro aplicativo usam os mesmos contratos. Selecionar contexto pelo fluxo autenticado existente. O servidor deriva `clinica_id` do token e revalida vínculo, versão de sessão, titularidade e capacidade a cada operação. Não aceitar tenant ou autor do corpo.
+Referência [ADR-007](../adr/ADR-007-financeiro-profissional.md). Endpoints propostos e ainda inexistentes. Prefixo sugerido `/api/financeiro/v1`. Web e futuro aplicativo usam os mesmos contratos. O servidor deriva o tenant do contexto autenticado e revalida sessão, vínculo, titularidade, estado do espaço e capacidade em cada operação. Rejeitar tenant e autor enviados no corpo.
 
-## Capacidades propostas
+## Capacidades e escopo
 
-| Capacidade | Titular ativo | Secretaria delegada | Demais papéis |
+| Capacidade | Titular ativo | Secretaria | Demais papéis |
 | --- | --- | --- | --- |
-| financeiro.ler | Sim | Somente concessão explícita e recorte permitido | Não |
-| financeiro.obrigacao | Sim | Somente concessão explícita | Não |
-| financeiro.baixar | Sim | Somente concessão explícita | Não |
+| financeiro.ler | Sim | Concessão explícita por local | Não |
+| financeiro.obrigacao | Sim | Concessão explícita por local | Não |
+| financeiro.baixar | Sim | Concessão explícita por local | Não |
 | financeiro.estornar | Sim | Concessão independente | Não |
 | financeiro.conciliar | Sim | Concessão independente | Não |
 | financeiro.relatorio | Sim | Concessão independente | Não |
 | financeiro.exportar | Sim | Concessão independente | Não |
-| financeiro.delegar | Sim | Não | Não |
+| financeiro.corrigir / financeiro.delegar | Sim | Não | Não |
 
-O titular é o profissional verificado e titular ativo do consultório próprio. Nenhuma capacidade financeira concede acesso clínico ou a outros espaços. A delegação exige vínculo ativo de secretaria e lista explícita de capacidades, com limite de locais quando aplicável. Operações de escrita que dependem de leitura exigem também leitura no mesmo recorte. Revogar invalida acesso e sessões anteriores. O backend deve serializar revogação e mutação para que uma operação iniciada antes da revogação não confirme depois dela sem revalidação. O titular não precisa de secretária ou assinatura Premium para operar.
+Cada capacidade delegada tem escopo explícito todos_locais ou locais_selecionados do mesmo tenant. Todos_locais cobre locais identificados e não inclui registros sem local. Estes são exclusivos do titular no recorte inicial. A escrita e a leitura de detalhes exigem também financeiro.ler no mesmo recorte. Relatório exige ler e relatorio. Exportação exige ler, relatorio e exportar. Rejeitar recurso fora do escopo, filtros explícitos não autorizados e tentativa de mudar local para fora do recorte. Totais e paginação nunca incluem dados não autorizados.
+
+O titular é o profissional verificado e titular ativo do consultório. Não exigir secretária ou Premium para operar. Nenhuma capacidade concede acesso clínico. Suspensão do profissional titular ou inativação do consultório bloqueia o financeiro ordinário do espaço, inclusive secretárias, leitura e exportação. Suspensão ou revogação da secretária bloqueia suas operações. Mudança de vínculo invalida versões de sessão e exige nova autorização. Reativação não restaura concessões revogadas automaticamente.
+
+Não depender apenas do middleware atual. A mutação revalida estado, sessão e concessão sob locks compartilhados com revogação e suspensão. Um pedido anterior não pode confirmar após revogação efetiva usando autorização antiga. Fluxo excepcional de custódia e recuperação exige política própria. Suspensão comercial da assinatura permanece separada, sujeita à política da #24. Nenhum histórico é apagado.
 
 ## Operações
 
 | Método e caminho relativo | Regras |
 | --- | --- |
-| GET /capacidades | Capacidades efetivas do contexto, sem dados financeiros. |
-| GET /obrigacoes | Leitura paginada por cursor estável, natureza, estado derivado, vencimento, local e período. |
-| POST /obrigacoes | Criar receita ou despesa prevista com valor inteiro em string, descrição mínima, local e vencimento opcionais. Consulta opcional validada no tenant e origem única. |
-| GET /obrigacoes/:id | Detalhe administrativo e saldo autorizado, sem conteúdo clínico. |
-| POST /obrigacoes/:id/baixas | Registrar valor, meio manual, data efetiva e versão esperada. Idempotency-Key obrigatório. |
-| POST /movimentos/:id/estornos | Valor, motivo, data efetiva e versão esperada da obrigação. Referenciar baixa original. Idempotency-Key obrigatório. |
-| POST /obrigacoes/:id/cancelamento | Cancelar obrigação sem baixas líquidas, com motivo e versão. Idempotency-Key obrigatório. |
-| POST /movimentos/:id/conciliacoes | Revisão manual auditável, sem acesso bancário. Idempotency-Key obrigatório. |
-| GET /caixa | Saldo inicial, entradas, saídas e saldo final no período, paginados por instante e ID. |
-| GET /relatorios/resumo | Totais por período e local, separando previsto, realizado, estornado e pendente. Requer relatório. |
-| POST /exportacoes | Solicitar CSV do recorte autorizado, com permissão de exportar e de relatório. Registrar auditoria. |
-| GET /exportacoes/:id | Baixar somente exportação própria ainda válida, revalidando as permissões e o recorte atual. |
-| GET /delegacoes e PUT /delegacoes/:vinculoId | Consultar e substituir capacidades do vínculo de secretaria, com versão e auditoria. Revogação remove todas as capacidades. Somente titular. |
+| GET /capacidades | Capacidades e escopos efetivos, sem dados financeiros. |
+| POST /operacoes/preparar | Emite ID aleatório e comprovante verificável de primeira execução, vinculado ao tenant, ator e tipo. Não produz efeito financeiro. |
+| GET /operacoes/:id | Consulta resultado mínimo autorizado de uma tentativa. Não revela operações de terceiros. |
+| GET /obrigacoes | Cursor estável, natureza, estado, competência, vencimento e local. |
+| POST /obrigacoes | Criar receita ou despesa prevista. Competência obrigatória, vencimento e local opcionais. Consulta opcional validada no tenant e origem única. |
+| GET /obrigacoes/:id | Detalhe administrativo e saldo autorizado. |
+| POST /obrigacoes/:id/baixas | Valor, meio, efetivação e versão esperada. |
+| POST /movimentos/:id/estornos | Valor, motivo, efetivação e versão esperada da obrigação. Referenciar baixa original. |
+| POST /obrigacoes/:id/cancelamento | Cancelar somente sem baixas líquidas, com motivo e versão. |
+| POST /obrigacoes/:id/correcoes | Motivo, versão e revisão substituta. Estornar saldo líquido, cancelar revisão anterior e criar sucessora atomicamente. Se já cancelada, exigir última revisão sem sucessora. Exigir também capacidade de estorno quando houver baixa. |
+| POST /movimentos/:id/conciliacoes | Revisão manual auditável, sem acesso bancário. |
+| GET /caixa | Saldo inicial, entradas, saídas e saldo final por efetivação. |
+| GET /relatorios/resumo | Totais por período, local e base caixa ou competência, com referência e corte de registro. |
+| POST /exportacoes | Solicitar CSV temporário do recorte autorizado. |
+| GET /exportacoes/:id | Baixar exportação própria válida, revalidando capacidades e escopo. |
+| GET /delegacoes e PUT /delegacoes/:vinculoId | Consultar e substituir capacidades e locais com versão esperada. Lista vazia revoga. Somente titular. |
 
-Todos os POSTs de negócio, inclusive criação e exportação, exigem `Idempotency-Key` imprevisível. O servidor limita tamanho da chave e do corpo, valida campos permitidos e rejeita campos desconhecidos. O hash inclui operação, versão e corpo normalizado. A resposta repetida exige nova autorização. A mesma chave com payload diferente retorna 409. Não compartilhar uma chave entre intenções diferentes.
+Toda mutação financeira exige ID persistente de operação, comprovante e `Idempotency-Key` temporária. A preparação não gera lançamento. O comprovante não permite iniciar uma operação após seu prazo. Uma operação já registrada pode ser consultada sob autorização atual. O servidor jamais reemite o mesmo ID. O cliente conserva o mesmo ID para a mesma intenção, inclusive após timeout ou expiração da chave. O servidor consulta `financeiro_operacoes` antes de produzir efeito. Mesmo ID e hash retorna referência autorizada; tipo ou hash diferente retorna 409. Hash canônico inclui tipo, versão e corpo normalizado. Nova chave com mesmo ID não repete efeito. Uma nova intenção recebe outro ID. Consultar a operação após falha de transporte antes de criar nova intenção. A expiração do cache não libera o ID.
 
-Valores são strings de centavos positivos, por exemplo `{"valor_centavos":"12550","meio":"pix"}`. Meios propostos são pix, cartao, dinheiro e outro. Nenhum dado de cartão ou chave Pix é solicitado. Datas de vencimento são YYYY-MM-DD no calendário local. Instantes efetivos incluem offset explícito e são normalizados para UTC; o servidor associa o fuso IANA do contexto. Limites de período são início inclusivo e fim exclusivo no fuso escolhido e validados pelo servidor.
+Valores são strings de centavos positivos, por exemplo `{"valor_centavos":"12550","meio":"pix"}`. Limite de 10000000 centavos por lançamento. Meios pix, cartao, dinheiro e outro. Nenhum dado de cartão ou chave Pix é solicitado. Validar campos permitidos e rejeitar campos desconhecidos. IDs em strings e versões explícitas.
 
-Respostas usam IDs em strings, versão e valores exatos. Erros 400 para formato inválido, 401 para sessão inválida, 403 para capacidade insuficiente, 404 para recurso fora do escopo ou inexistente, 409 para versão, saldo ou idempotência em conflito e 422 para regra de negócio. Não retornar detalhes de outros tenants. Em conflito, atualizar a leitura antes de uma nova intenção.
+## Datas e relatórios
+
+Competência e vencimento são datas civis YYYY-MM-DD. Efetivação é instante com offset explícito, validado no fuso IANA do espaço e armazenado em UTC com data local e fuso capturados. Registro é timestamp UTC do servidor. Data passada de competência ou efetivação exige titular, motivo e auditoria. Não registrar efetivação futura como caixa realizado. Alteração do fuso não reinterpreta datas históricas.
+
+Períodos têm início inclusivo e fim exclusivo. O relatório informa base, fuso, data de referência e corte de registro. Pendências usam baixas e estornos efetivos até a referência e conhecidos no corte. Caixa usa efetivação; competência usa a data civil da obrigação. Um fechamento preserva corte e versão. Registros posteriores que afetem período fechado são identificados como ajustes e exigem justificativa do titular. Política de reabertura precisa de aprovação.
+
+Erros 400 para formato, 401 para sessão inválida, 403 para capacidade insuficiente, 404 para recurso fora do escopo ou inexistente, 409 para versão, saldo ou idempotência em conflito e 422 para regra de negócio. Não revelar dados de terceiros. Em conflito, atualizar a leitura antes de nova intenção.
 
 ## Exportação e privacidade
 
-CSV com colunas mínimas, sem diagnóstico, evolução, prontuário ou nome de paciente por padrão. Neutralizar células iniciadas por caracteres de fórmula, inclusive após espaços e controles, e escapar delimitadores, aspas e quebras de linha. Usar `Cache-Control: no-store, private`, transporte seguro e nomes de arquivo sem dados pessoais. Definir expiração curta e descarte seguro antes de habilitar exportação. Registrar autor, recorte mínimo e horário sem armazenar o conteúdo no log. Sem URLs públicas permanentes. Não persistir conteúdo financeiro sensível em localStorage. Paginação e limites de período evitam consultas ilimitadas.
+CSV com colunas mínimas, sem conteúdo clínico ou nome de paciente por padrão. Neutralizar fórmulas inclusive após espaços e controles, escapar delimitadores, aspas e quebras de linha. Usar `Cache-Control: no-store, private`, transporte seguro e nomes sem dados pessoais. Exportação temporária com expiração e descarte seguro a definir. Revalidar autorização na geração e no download. Auditar autor, recorte mínimo e horário, sem conteúdo do arquivo nos logs. Não usar URLs públicas permanentes ou localStorage para conteúdo sensível.
 
-Os relatórios usam dados do mesmo livro e filtros do caixa. Filtros de local não ampliam autorização. Registros sem local aparecem em categoria própria somente a quem pode ler o conjunto. Nenhum endpoint consulta ou altera prontuários ou a cobrança SaaS.
-
-## Restrições de escopo
-
-Uma secretaria com restrição por local não pode criar ou consultar obrigações sem local, nem inferir totais de locais não concedidos. Para vincular consulta, validar também a visibilidade administrativa permitida da referência. A resposta não inclui dados clínicos. Uma consulta já vinculada mantém sua origem financeira mesmo após cancelamento da obrigação. Correções devem preservar a origem e o histórico, sem criar uma segunda receita silenciosamente.
-
-Relatórios e exportações devem aplicar a interseção entre o recorte solicitado e o autorizado. Rejeitar pedidos explicitamente fora do escopo. Exportações precisam revalidar a autorização antes de gerar e antes de baixar. A consulta de capacidades é informativa e jamais substitui validação em cada rota.
+O financeiro do consultório permanece separado do faturamento SaaS. Nenhuma rota altera prontuário, situação clínica ou cobrança de assinatura.

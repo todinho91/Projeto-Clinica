@@ -1,37 +1,31 @@
 # ADR-007 — Financeiro essencial do Vitalis Profissional
 
-- Estado: proposta para auditoria independente, etapa 56-FIN-A.
-- Base auditada: `00f8e6ffa760267482cceb1a3f035a7446c8317a`.
-- Escopo: issues [#22](https://github.com/todinho91/Projeto-Clinica/issues/22), [#23](https://github.com/todinho91/Projeto-Clinica/issues/23). A [#24](https://github.com/todinho91/Projeto-Clinica/issues/24) trata da assinatura SaaS e permanece separada.
-- Entregáveis propostos: [modelo](../financeiro/modelo-dados.md), [contratos](../financeiro/contratos-api.md) e [plano e aceite](../financeiro/plano-validacao.md).
+- Estado: proposta revisada em 56-FIN-A-R, aguardando auditoria final.
+- Base: `00f8e6ffa760267482cceb1a3f035a7446c8317a`.
+- Escopo: [#22](https://github.com/todinho91/Projeto-Clinica/issues/22), [#23](https://github.com/todinho91/Projeto-Clinica/issues/23). A [#24](https://github.com/todinho91/Projeto-Clinica/issues/24) trata da assinatura SaaS.
+- Detalhes: [modelo](../financeiro/modelo-dados.md), [contratos](../financeiro/contratos-api.md), [plano e aceite](../financeiro/plano-validacao.md).
 
-## Contexto e evidências
+## Contexto
 
-A raiz de isolamento é `clinicas.id`. O marcador `consultorios_profissionais` identifica o consultório individual e seu titular. Endereços em `consultorio_locais` pertencem ao mesmo tenant. A identidade global não autoriza acesso a dados de todos os vínculos. Ver [ADR-001](ADR-001-consultorio-profissional-como-tenant.md) e migrations 012, 013 e 019 em `backend/database/migrations`.
+`clinicas.id` é a raiz de isolamento. `consultorios_profissionais` identifica o espaço individual e seu titular; `consultorio_locais` contém endereços internos. A identidade global não autoriza acesso a todos os vínculos. Ver [ADR-001](ADR-001-consultorio-profissional-como-tenant.md) e migrations 012, 013 e 019 em `backend/database/migrations`.
 
-O middleware `backend/node modules/middleware/tenant.js` revalida vínculo, versão de sessão e titularidade. `workspaceManager.js` e `availabilityManager.js` separam capacidades administrativas e delegação de disponibilidade. A delegação existente não concede poderes financeiros. As rotas em `backend/node modules/routes/index.js` incluem agenda, confirmação e prontuário com controles próprios. A migration 009 mantém versões e histórico de consultas; a 019 acrescenta local anulável e referências compostas. Consultas legadas podem não ter local.
+`backend/node modules/middleware/tenant.js` revalida vínculo, sessão e titularidade. `workspaceManager.js` e `availabilityManager.js` tratam gestão e disponibilidade. Nenhum concede capacidade financeira. As rotas em `backend/node modules/routes/index.js` separam agenda, confirmação e prontuário. A migration 009 mantém histórico da consulta e a 019 adiciona local opcional. Não há livro ou rotas financeiras na base examinada.
 
-Não há livro financeiro de consultório nem rotas financeiras implementadas na base examinada. Confirmação, realização e cancelamento clínico/administrativo não comprovam pagamento. O prontuário experimental e sua criptografia não devem ser usados como armazenamento financeiro.
+## Decisões propostas
 
-## Decisão proposta
+1. O escopo inicial é o consultório individual. O titular opera sozinho. Contextos institucionais ficam fora deste recorte até política própria aprovada. Não consolidar receitas entre tenants, mesmo para a mesma identidade.
+2. Uma obrigação a receber ou pagar representa valor previsto. Baixas manuais parciais ou integrais geram movimentos imutáveis de caixa. Pendência é saldo aberto. BRL e centavos inteiros, limite inicial de R$ 100.000,00 por lançamento. Totais usam aritmética inteira exata.
+3. O livro de caixa registra entrada ou saída e seus estornos. É um controle operacional, sem pretensão de contabilidade fiscal por partidas dobradas. A autorização do cartão não gera caixa. O recebimento entra no caixa na efetivação manual. Taxas de cartão são despesas manuais separadas. Registrar o recebimento bruto e a taxa uma única vez evita dupla contagem.
+4. Estorno referencia a baixa original, inverte sua direção e reabre o saldo pelo valor estornado. Pode ser parcial até o saldo reversível. Correção exige estornar baixas líquidas, cancelar a obrigação incorreta e criar revisão vinculada à mesma origem, com motivo. Movimentos efetivados nunca são editados ou apagados. Uma única revisão vigente por origem de consulta impede duplicidade.
+5. Uma consulta pode originar receita por ação explícita. A origem permanece única por tenant mesmo após cancelamento. Reagendamento, confirmação ou cancelamento clínico não criam nem estornam caixa. Exibir necessidade de revisão financeira quando aplicável.
+6. Cada mutação usa identificador persistente de operação, além da chave temporária de idempotência. A identidade e o resultado mínimo da operação ficam ligados ao efeito na mesma transação. Repetição após expiração da chave não cria efeito novo. A identidade da operação precisa ser preservada nas tentativas. O modelo não identifica automaticamente intenções manuais repetidas com IDs diferentes.
+7. Delegações financeiras são independentes de permissões clínicas e de agenda. Capacidades e locais são explícitos. Registros sem local são exclusivos do titular no recorte inicial. Revogação e escrita usam o mesmo protocolo de bloqueio e revalidação. Ver a matriz nos contratos.
+8. Suspensão profissional, vínculo revogado ou consultório inativo bloqueiam acesso financeiro ordinário, inclusive leitura e exportação. Históricos e operações permanecem preservados. Um fluxo excepcional de custódia e recuperação exige política e autorização próprias. Suspensão comercial da assinatura é uma decisão distinta e não determina exclusão, acesso clínico ou custódia.
+9. Competência, vencimento, efetivação e registro são dimensões distintas. Caixa segue efetivação, relatórios de competência usam a data civil declarada. Relatórios históricos indicam a data de referência, o fuso e o corte de registro. Retroatividade somente pelo titular com justificativa e auditoria. Lançamentos posteriores ao fechamento aparecem como ajustes identificáveis.
+10. Conciliação é conferência manual, sem integração bancária. Exportação CSV temporária exige autorização específica e não contém conteúdo clínico. O financeiro do consultório e a assinatura SaaS têm domínios e livros independentes.
 
-1. O primeiro escopo é o espaço individual ativo. O titular opera sozinho. Contextos institucionais continuam funcionando e ficam fora do financeiro inicial até política própria aprovada. Não consolidar receitas entre tenants, mesmo para a mesma identidade profissional.
-2. Uma obrigação a receber representa uma receita prevista. Baixas manuais parciais ou integrais geram movimentos de caixa. Uma despesa pode ser registrada como obrigação a pagar e baixada, inclusive parcialmente. Pendências são saldos abertos, com vencimento opcional. Receita e despesa previstas não alteram caixa.
-3. O livro de caixa é um subledger de movimentos imutáveis, com entrada ou saída e moeda BRL. Não pretende substituir contabilidade fiscal de partidas dobradas. Valores positivos em centavos, direção explícita e agregação inteira exata. Contratos detalham limites e representação.
-4. Estorno referencia uma baixa original, gera movimento inverso e reabre o saldo da obrigação pelo valor estornado. Permitir estorno parcial até o saldo reversível. Não editar ou apagar movimentos efetivados. Cancelar obrigação exige ausência de baixas líquidas; correções posteriores usam reversão e novo registro com justificativa.
-5. Uma consulta pode originar uma receita por ação explícita autorizada. A referência usa tenant e ID da consulta e chave única para impedir duplicação da origem. Não criar receita automaticamente ao agendar, confirmar ou finalizar. Cancelamento ou reagendamento não estorna valores. Mostrar pendência de revisão financeira quando necessário, sem alterar a situação clínica.
-6. A baixa, o movimento, a atualização da projeção e a auditoria são atômicos. Idempotência e bloqueios de linha impedem baixa duplicada, saldo negativo indevido e estorno acima do original. Uma falha de auditoria exige rollback.
-7. Delegações financeiras específicas são independentes de papéis clínicos e da delegação de agenda. O titular ativo tem acesso integral ao próprio espaço. Secretaria recebe somente capacidades explícitas e revogáveis. Administrador institucional, operador e paciente não recebem acesso financeiro por padrão. Consultar a [matriz de contratos](../financeiro/contratos-api.md).
-8. Conciliação inicial é conferência manual de lançamentos e totais, com marcação auditável de revisão de movimento. Não há conexão bancária, importação de extrato, cobrança, emissão fiscal, cálculo tributário ou assinatura de documentos.
-9. Relatórios distinguem caixa efetivo, valores previstos e pendências. Períodos usam fuso IANA do espaço, limites locais convertidos para UTC, e datas de vencimento civis. Local ausente continua desconhecido. Exportação exige permissão específica e usa o mesmo recorte autorizado do relatório.
-10. O financeiro do espaço e a assinatura Vitalis possuem domínios, permissões e livros independentes. Suspensão comercial não apaga registros, não altera autorização clínica e não determina custódia. A #24 terá decisão própria sobre direitos comerciais.
+## Decisões pendentes e limites
 
-## Alternativas e consequências
+Aprovar limites, política de fechamento e reabertura, retenção de identificadores e exportações, recuperação de acesso suspenso e classificação de taxas. Validar guarda, privacidade e requisitos fiscais e profissionais com responsáveis competentes. Nenhuma conformidade jurídica ou contábil foi comprovada. A proposta não inclui cobrança automática, emissão fiscal, integração bancária ou cálculo tributário.
 
-Reutilizar o status da consulta como pagamento perderia parcelas e estornos. Usar valores decimais de ponto flutuante no JavaScript introduziria erros de arredondamento. Um único saldo editável impediria reconstrução e auditoria. O subledger exige mais registros, testes de concorrência e política de retenção, porém permite reproduzir saldos e explicar correções.
-
-## Limites e decisões pendentes
-
-Aprovar limites monetários, política de data retroativa, revisão de períodos fechados e retenção dos registros e exportações. Confirmar política de conciliação manual e se a primeira versão admite múltiplas receitas por consulta. A proposta inicial admite uma origem de receita por consulta. Definir tratamento de taxas de cartão e classificação de despesas antes de ampliar o modelo. Validar privacidade, acesso, guarda e requisitos fiscais/profissionais com responsáveis competentes antes de uso real. Nenhuma certificação ou conformidade jurídica é presumida.
-
-Esta ADR não cria tabelas, rotas, permissões ou migrations. Implementação e ativação exigem autorização posterior e validação em ambientes sintéticos descartáveis.
+A etapa é documental. Implementação, migrations e ativação exigem autorização posterior e testes em ambientes sintéticos descartáveis.
