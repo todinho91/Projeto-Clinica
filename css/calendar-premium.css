@@ -15,12 +15,13 @@
     box-shadow: 0 5px 18px rgb(28 67 104 / 5%);
 }
 .vitalis-calendar-page .vitalis-timezone-note.vitalis-shared-clock {
-    padding: .7rem 1rem; gap: .1rem .65rem;
+    width: 260px; flex: 0 0 auto; max-width: 100%;
+    padding: 1rem 1.15rem; gap: .3rem .8rem;
 }
 .vitalis-calendar-page #calendar-timezone ~ .vitalis-shared-clock-detail + .vitalis-shared-clock-detail { display: none; }
-.vitalis-calendar-page .vitalis-shared-clock-time { font-size: 1.35rem; }
+.vitalis-calendar-page .vitalis-shared-clock-time { font-size: 1.65rem; line-height: 1.25; }
 .vitalis-calendar-page #calendar-zone-name { grid-column: 2; color: var(--cal-ink); font-weight: 700; }
-.vitalis-calendar-page #calendar-zone-id { grid-column: 2; color: var(--cal-muted); overflow-wrap: anywhere; }
+.vitalis-calendar-page #calendar-zone-id { display: none; }
 .vitalis-calendar-page .vitalis-calendar-panel {
     container-type: inline-size;
     padding: clamp(.85rem, 2vw, 1.65rem);
@@ -191,11 +192,15 @@
     .vitalis-calendar-page #calendar-description { display: none; }
     .vitalis-calendar-page .vitalis-welcome h1 { margin: 0; font-size: 1.45rem; }
     .vitalis-calendar-page .vitalis-timezone-note.vitalis-shared-clock {
-        display: flex; flex-wrap: wrap; gap: .25rem .5rem; width: 100%; min-width: 0;
+        display: grid; grid-template-columns: auto auto minmax(0, 1fr);
+        grid-template-rows: auto auto; gap: .15rem .5rem; width: 100%; min-width: 0; flex: none;
         padding: .4rem .6rem; border-radius: 10px;
     }
     .vitalis-calendar-page .vitalis-timezone-note i { font-size: 1rem; }
-    .vitalis-calendar-page .vitalis-shared-clock-time { font-size: 1rem; }
+    .vitalis-calendar-page .vitalis-shared-clock > i { grid-column: 1; grid-row: 1 / 3; }
+    .vitalis-calendar-page .vitalis-shared-clock > span { grid-column: 2 / -1; grid-row: 1; }
+    .vitalis-calendar-page .vitalis-shared-clock-time { grid-column: 2; grid-row: 2; }
+    .vitalis-calendar-page #calendar-zone-name { grid-column: 3; grid-row: 2; overflow-wrap: anywhere; }
     .vitalis-calendar-page .vitalis-timezone-note .vitalis-shared-clock-detail,
     .vitalis-calendar-page #calendar-zone-id { display: none; }
     .vitalis-calendar-page .vitalis-calendar-toolbar { padding-bottom: .55rem; margin-bottom: .55rem; gap: .45rem; }

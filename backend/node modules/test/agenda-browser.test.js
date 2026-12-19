@@ -445,3 +445,55 @@ test('Playwright calendário: falha, timeout e sessão revogada limpam a atualiz
     await page.waitForFunction(() => !document.querySelector('#calendar-grid [data-consulta-id]') && !document.querySelector('#calendar-selection').open);
     assert.equal(await page.locator('#calendar-selection-list [data-consulta-id]').count(), 0);
 });
+
+test('Playwright relógio do calendário preserva fuso dinâmico em cinco resoluções', { skip: !chromium || process.env.AGENDA_BROWSER_TEST !== '1' }, async (t) => {
+    const { server, url } = await serve();
+    let browser;
+    t.after(async () => { await browser?.close(); server.close(); });
+    const executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE
+        || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined);
+    browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
+    const page = await browser.newPage();
+    await installCommon(page);
+    for (const [zone, name] of [
+        ['America/Sao_Paulo', 'Brasília'],
+        ['America/Manaus', 'Manaus'],
+        ['America/Campo_Grande', 'Campo Grande']
+    ]) {
+        await page.route('http://localhost:3000/api/consultas/calendario/contexto', route => route.fulfill({
+            status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' },
+            body: JSON.stringify({ timezone: zone, today: '2032-05-10', role: 'profissional',
+                professional_id: 9, profissionais: [], especialidades: [], locais: [] })
+        }));
+        await page.goto(`${url}/calendario.html`, { waitUntil: 'domcontentloaded' });
+        await page.locator('#calendar-zone-name').getByText(name, { exact: true }).waitFor();
+        for (const viewport of viewports) {
+            await page.setViewportSize(viewport);
+            const clock = await page.locator('.vitalis-timezone-note').evaluate(el => {
+                const rect = node => {
+                    const { left, right, top, bottom, width } = node.getBoundingClientRect();
+                    return { left, right, top, bottom, width };
+                };
+                const time = el.querySelector('#calendar-timezone');
+                return { card: rect(el), icon: rect(el.querySelector('i')), label: rect(el.querySelector('span')),
+                    time: rect(time), name: rect(el.querySelector('#calendar-zone-name')),
+                    id: el.querySelector('#calendar-zone-id').textContent,
+                    idDisplay: getComputedStyle(el.querySelector('#calendar-zone-id')).display,
+                    font: getComputedStyle(time).fontSize, line: getComputedStyle(time).lineHeight };
+            });
+            assert.equal(clock.id, zone);
+            assert.equal(clock.idDisplay, 'none');
+            assert.equal(clock.font, '26.4px');
+            assert.equal(clock.line, '33px');
+            if (viewport.width <= 390) {
+                assert.ok(clock.icon.right <= clock.label.left + 1);
+                assert.ok(clock.label.bottom <= clock.time.top + 1);
+                assert.ok(clock.time.right <= clock.name.left + 1);
+                assert.ok(clock.name.right <= clock.card.right + 1);
+            } else {
+                assert.ok(Math.abs(clock.card.width - 260) <= 1);
+            }
+        }
+        await page.unroute('http://localhost:3000/api/consultas/calendario/contexto');
+    }
+});
