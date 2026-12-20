@@ -188,6 +188,20 @@ async function runMigrations({ connection, migrationsDir, logger = console }) {
                     throw new Error('MIGRATION_020_PARTIAL: examine o schema e o backup antes de retomar.');
                 }
             }
+            if (migration.version === '021_financial_foundation.sql') {
+                // MySQL DDL commits implicitly. Never replay an incomplete foundation.
+                const [[state]] = await connection.query(`
+                    SELECT COUNT(*) AS tabelas FROM information_schema.TABLES
+                    WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN
+                    ('financeiro_sequencias','financeiro_operacoes','financeiro_idempotencia',
+                     'financeiro_origens','financeiro_obrigacoes','financeiro_movimentos',
+                     'financeiro_invalidacoes','financeiro_delegacoes','financeiro_delegacao_locais',
+                     'financeiro_conciliacoes','financeiro_fechamentos','financeiro_eventos')
+                `);
+                if (Number(state.tabelas)) {
+                    throw new Error('MIGRATION_021_PARTIAL: examine o schema e o backup antes de retomar.');
+                }
+            }
             if (migration.version === '017_clinical_record_encryption.sql') await assertClean017(connection);
             if (migration.version === '019_multilocation_agenda.sql') {
                 const state = await inspect019(connection);

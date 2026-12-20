@@ -1,6 +1,6 @@
 # Modelo de dados proposto
 
-Referência [ADR-007](../adr/ADR-007-financeiro-profissional.md). Nomes e campos são propostas. Nenhum DDL é criado nesta etapa.
+Referência [ADR-007](../adr/ADR-007-financeiro-profissional.md). A [fundação 021](fundacao-021.md) cria as estruturas iniciais. As regras operacionais continuam propostas.
 
 ## Entidades e integridade
 
