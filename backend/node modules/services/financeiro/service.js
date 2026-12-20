@@ -16,7 +16,7 @@ async function authorize(c, auth) {
         "FROM clinica_usuarios cu JOIN usuarios u ON u.id=cu.usuario_id JOIN clinicas cl ON cl.id=cu.clinica_id " +
         "JOIN consultorios_profissionais cp ON cp.clinica_id=cu.clinica_id " +
         "JOIN identidades_profissionais ip ON ip.usuario_id=cp.titular_usuario_id " +
-        "JOIN profissionais p ON p.clinica_id=cu.clinica_id AND p.usuario_id=cu.usuario_id " +
+        "LEFT JOIN profissionais p ON p.clinica_id=cu.clinica_id AND p.usuario_id=cu.usuario_id " +
         "WHERE cu.clinica_id=? AND cu.usuario_id=? FOR UPDATE", [auth.clinicId, auth.userId]);
     const r = rows[0];
     if (!r || r.vinculo !== 'ativo' || r.usuario !== 'ativo' || r.clinica !== 'ativa'

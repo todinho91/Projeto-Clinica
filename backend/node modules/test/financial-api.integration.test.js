@@ -46,10 +46,11 @@ test('API financeira em MySQL 8 descartável', { skip: process.env.FINANCE_API_T
         server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
         const base = 'http://127.0.0.1:' + server.address().port + '/api/financeiro/v1';
         const token = f => auth.clinicToken(f.user, f.clinic, 1, 1);
-        async function request(f, method, route, data, key) {
+        async function request(f, method, route, data, key, proof) {
             const res = await fetch(base + route, { method, headers: {
                 Authorization: 'Bearer ' + token(f), 'Content-Type': 'application/json',
-                ...(key ? { 'Idempotency-Key': key } : {})
+                ...(key ? { 'Idempotency-Key': key } : {}),
+                ...(proof ? { 'Operation-Proof': proof } : {})
             }, ...(data ? { body: JSON.stringify(data) } : {}) });
             return { status: res.status, body: await res.json() };
         }
@@ -63,12 +64,18 @@ test('API financeira em MySQL 8 descartável', { skip: process.env.FINANCE_API_T
             return request(f, 'POST', '/operacoes/' + tipo + '/executar',
                 { dados, comprovante: p.comprovante }, key || p.id);
         }
+        const secretaryUser = await insert('INSERT INTO usuarios (nome,email,senha_hash) VALUES (?,?,?)',
+            ['Secretária sintética', 'secretaria@example.test', 'synthetic-only']);
+        await insert("INSERT INTO clinica_usuarios (clinica_id,usuario_id,papel) VALUES (?,?,'secretaria')", [a.clinic, secretaryUser]);
+        const secretary = { clinic: a.clinic, user: secretaryUser };
+        assert.equal((await request(secretary, 'POST', '/operacoes/preparar', { tipo: 'criar' })).status, 403);
+        assert.equal((await request(secretary, 'GET', '/caixa')).status, 403);
         const today = new Date().toISOString().slice(0, 10);
         const effective = () => new Date(Date.now() - 100).toISOString();
         const create = { natureza: 'receber', valor_centavos: '10000', competencia: today,
             descricao: 'Receita sintética', local_id: String(a.local), consulta_id: String(a.consultation) };
         const proof = await prepare(a, 'criar');
-        let r = await run(a, 'criar', create, proof);
+        let r = await request(a, 'POST', '/obrigacoes', create, proof.id, proof.comprovante);
         assert.equal(r.status, 200, JSON.stringify(r.body));
         const oid = r.body.eventos[0].obrigacao_id, cut = r.body.eventos[0].sequencia;
         await c.execute('UPDATE financeiro_idempotencia SET expira_em=UTC_TIMESTAMP() - INTERVAL 1 SECOND WHERE clinica_id=?', [a.clinic]);
