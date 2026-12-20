@@ -22,9 +22,9 @@ function identityToken(userId, authVersion = 1) {
     );
 }
 
-function clinicToken(userId, clinicId, membershipVersion) {
+function clinicToken(userId, clinicId, membershipVersion, authVersion = 1) {
     return jwt.sign(
-        { token_type: 'clinic', clinic_id: clinicId, membership_version: membershipVersion },
+        { token_type: 'clinic', clinic_id: clinicId, membership_version: membershipVersion, auth_version: Number(authVersion) },
         jwtSecret,
         { algorithm: 'HS256', expiresIn: '8h', subject: String(userId) }
     );
@@ -286,7 +286,7 @@ exports.selectClinic = async (req, res) => {
             return res.status(403).json({ error: 'Vínculo com a clínica inexistente ou inativo.' });
         }
 
-        const token = clinicToken(req.userId, clinicId, Number(rows[0].sessao_versao));
+        const token = clinicToken(req.userId, clinicId, Number(rows[0].sessao_versao), req.auth.authVersion);
         await connection.commit();
         return res.status(200).json({
             token,
