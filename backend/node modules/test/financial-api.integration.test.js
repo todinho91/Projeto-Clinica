@@ -132,7 +132,7 @@ test('API financeira em MySQL 8 descartável', { skip: process.env.FINANCE_API_T
         finally { await c.query('DROP TRIGGER fin_test_audit_fail'); }
         assert.equal((await request(a, 'GET', '/operacoes/' + rollbackProof.id)).status, 404);
         assert.equal((await run(a, 'criar', expense, rollbackProof)).status, 200);
-        await require('../support/financial-scale-integration').scale({ c, tenant: b, request, run, day: today });
+        await require('../support/financial-scale-integration').scale({ c, tenant: b, otherTenant: a, request, run, day: today });
         // O escritor de suspensão bloqueia a mesma identidade e invalida a sessão.
         const blocker = await mysql.createConnection({ host: process.env.DB_HOST, user: process.env.DB_USER,
             password: process.env.DB_PASSWORD, database: process.env.DB_DATABASE });

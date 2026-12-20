@@ -31,8 +31,8 @@ async function seed(c, tenant, count, day) {
     return { sequence: String(seq), lastId };
 }
 
-async function scale({ c, tenant, request, run, day }) {
-    const start = performance.now();
+async function scale({ c, tenant, otherTenant, request, run, day }) {
+    const start = performance.now(), heapStart = process.memoryUsage().heapUsed;
     // O tenant está isolado e ainda não tem eventos.
     const initial = await seed(c, tenant, 9999, day);
     assert.equal(initial.sequence, '9999');
@@ -82,7 +82,9 @@ async function scale({ c, tenant, request, run, day }) {
     assert.equal(m2.body.movimentos.length, 2);
     assert.notEqual(m1.body.movimentos[1].id, m2.body.movimentos[0].id);
     assert.equal((await request(tenant, 'GET', '/obrigacoes/' + initial.lastId)).status, 200);
+    assert.equal((await request(otherTenant, 'GET', '/obrigacoes/' + initial.lastId)).status, 404);
+    assert.equal((await request(otherTenant, 'GET', '/caixa')).body.caixa.saldo_centavos, '4667');
     console.info(JSON.stringify({ scale: 'financial', initialEvents: 9999, finalSequence: more.sequence,
-        finalEvents: String(BigInt(more.sequence) + 1n), elapsedMs: Math.round(performance.now() - start) }));
+        finalEvents: String(BigInt(more.sequence) + 1n), elapsedMs: Math.round(performance.now() - start), heapDeltaBytes: process.memoryUsage().heapUsed - heapStart }));
 }
 module.exports = { scale };

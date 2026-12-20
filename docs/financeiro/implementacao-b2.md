@@ -61,3 +61,7 @@ A serialização por consultório limita throughput. A leitura de caixa percorre
 O teste MySQL 8 usa carga sintética inserida em lotes no schema descartável já validado. A carga inicial contém 9.999 eventos. Uma criação alcança 10.000 e uma substituição confirma dois eventos na sequência 10.001. O teste consulta cortes antes e depois, executa baixa integral, três estornos parciais sucessivos e pagamento e estorno de despesa. Adiciona 2.501 eventos para verificar caixa e paginação com histórico superior a 12 mil eventos. Outro consultório mantém seus valores isolados. O teste também realiza login e seleção reais com auth_version 3 e revoga a sessão global.
 
 O log do job financial-api-mysql registra a duração da carga e das verificações. O tempo depende do executor de CI e não constitui teste de capacidade em produção. A migration 021 permanece com SHA-256 b5cc93c95691858f94b782664a9d979a723651b4eefcbebdd2475937f6a5fd5a.
+
+## Testes condicionais
+
+Na execução geral de npm test, integrações MySQL e testes Playwright ficam ignorados por padrão para evitar acesso a bancos e dependências de navegador sem configuração. A CI executa separadamente a API financeira, a fundação em três modos, pacientes, prontuários, profissionais, consultórios, agenda e homologação clínica em navegador. Os testes isolados de banco/seed, backend legado, provisionamento, especialidades, convites e disponibilidade permanecem condicionais na suíte geral. Os jobs de navegador de agenda e identidade exigem branches específicas e ficam ignorados nesta PR. Nenhuma tela foi alterada.
