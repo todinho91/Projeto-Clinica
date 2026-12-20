@@ -1,6 +1,6 @@
 # Roadmap Vitalis
 
-O roadmap descreve o estado observado na master após a PR #85. A classificação de uma funcionalidade como implementada indica presença no código. Homologação e autorização comercial são decisões separadas.
+O roadmap descreve a base após a integração da PR #87 na master. A classificação de uma funcionalidade como implementada indica presença no código. Homologação e autorização comercial são decisões separadas.
 
 ## Implementadas
 
@@ -13,6 +13,7 @@ O roadmap descreve o estado observado na master após a PR #85. A classificaçã
 
 - Fluxos profissionais e administrativos, agenda multilocal e responsividade nas homologações anteriores.
 - Identidade CRP/CRM, verificação, suspensão, reativação e novo login na etapa 56.2.
+- Calendário modernizado na etapa 56-UX-A, homologado para Medicina e Psicologia em desktop e mobile e integrado na PR #87. CI pós-merge #234 aprovado.
 - A homologação relatada cobre cenários específicos. Não substitui validação comercial ou jurídica.
 
 ## Experimentais
@@ -23,10 +24,9 @@ O roadmap descreve o estado observado na master após a PR #85. A classificaçã
 ## Em planejamento
 
 1. Consolidar o Vitalis Profissional para médicos e psicólogos.
-2. Calendário modernizado na etapa 56-UX-A, com nomes de fuso amigáveis e identificador IANA preservado. Aguardando auditoria e homologação visual antes da integração.
-3. Desenvolver o financeiro do profissional, incluindo recebimentos, despesas, estornos, caixa e relatórios por local, separado do faturamento SaaS.
-4. Evoluir capacidades clínicas específicas por profissão após definição dos requisitos de segurança e guarda.
-5. Expandir o Vitalis Clínica e avaliar aplicativos profissionais e de pacientes com contratos de autorização próprios.
+2. Desenvolver o financeiro do profissional após auditoria da [ADR-007](adr/ADR-007-financeiro-profissional.md), incluindo recebimentos, despesas, estornos, caixa e relatórios por local, separado do faturamento SaaS.
+3. Evoluir capacidades clínicas específicas por profissão após definição dos requisitos de segurança e guarda.
+4. Expandir o Vitalis Clínica e avaliar aplicativos profissionais e de pacientes com contratos de autorização próprios.
 
 ## Pendentes de aprovação
 
