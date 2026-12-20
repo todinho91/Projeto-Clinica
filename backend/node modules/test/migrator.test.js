@@ -75,3 +75,8 @@ test('executor recusa alteração em migration já aplicada', async (t) => {
         /Checksum divergente/
     );
 });
+
+test('separa delimitadores de migrations com triggers compostas', () => {
+    const statements = splitSqlStatements("DELIMITER $$\nCREATE TRIGGER t BEFORE UPDATE ON a FOR EACH ROW BEGIN SET @x=1; SET @y='$$'; END$$\nDELIMITER ;\nSELECT 1;");
+    assert.deepEqual(statements, ["CREATE TRIGGER t BEFORE UPDATE ON a FOR EACH ROW BEGIN SET @x=1; SET @y='$$'; END", "SELECT 1"]);
+});

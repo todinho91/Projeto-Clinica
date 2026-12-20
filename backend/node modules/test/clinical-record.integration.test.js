@@ -180,7 +180,8 @@ test('MySQL 8: upgrade 015, API clínica, versões, concorrência, isolamento e 
         await setup.query('ALTER TABLE consultas DROP COLUMN consultorio_local_id');
         const upgrade = await runMigrations({ connection: setup, migrationsDir, logger: { info() {} } });
         assert.deepEqual(upgrade.applied,[
-            '019_multilocation_agenda.sql', '020_professional_identity_capabilities.sql'
+            '019_multilocation_agenda.sql', '020_professional_identity_capabilities.sql',
+            '021_financial_foundation.sql'
         ]);
         assert.equal(upgrade.skipped.length,18);
         const [[legacyRows]] = await setup.query(`
@@ -217,7 +218,7 @@ test('MySQL 8: upgrade 015, API clínica, versões, concorrência, isolamento e 
         assert.deepEqual(after.slice(0,18),pre019);
         const repeated = await runMigrations({ connection: setup, migrationsDir, logger: { info() {} } });
         assert.equal(repeated.applied.length,0);
-        assert.equal(repeated.skipped.length,20);
+        assert.equal(repeated.skipped.length,21);
 
         const secret = randomBytes(32).toString('hex');
         Object.assign(process.env,{ DB_HOST:config.host, DB_PORT:String(config.port), DB_USER:config.user,

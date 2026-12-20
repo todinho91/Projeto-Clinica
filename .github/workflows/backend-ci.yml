@@ -285,3 +285,43 @@ jobs:
           "$RUNNER_TEMP/vitalis-identity-browser/node_modules/.bin/playwright" install --with-deps chromium
       - name: Validate synthetic professional registration
         run: VITALIS_IDENTITY_PLAYWRIGHT_MODULE="$RUNNER_TEMP/vitalis-identity-browser/node_modules/playwright" node --test test/professional-identity-browser.test.js
+
+  financial-foundation-mysql:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [fresh, upgrade, partial]
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: vitalis-ci-root-password
+          MYSQL_DATABASE: vitalis_finance_b1_ci_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pvitalis-ci-root-password"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
+    defaults:
+      run:
+        working-directory: "backend/node modules"
+    env:
+      FINANCE_SCHEMA_TEST: '1'
+      FINANCE_SCHEMA_MODE: ${{ matrix.mode }}
+      TEST_DB_HOST: 127.0.0.1
+      TEST_DB_PORT: '3306'
+      TEST_DB_USER: root
+      TEST_DB_PASSWORD: vitalis-ci-root-password
+      TEST_DB_DATABASE: vitalis_finance_b1_ci_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: Validate financial schema in isolated MySQL 8
+        run: node --test test/financial-foundation.integration.test.js

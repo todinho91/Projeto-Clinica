@@ -12,6 +12,7 @@ function checksum(sql) {
 function splitSqlStatements(sql) {
     const statements = [];
     let start = 0;
+    let delimiter = ';';
     let quote = null;
     let lineComment = false;
     let blockComment = false;
@@ -33,15 +34,27 @@ function splitSqlStatements(sql) {
             }
             continue;
         }
+        // DELIMITER is a migration-file directive, never sent to MySQL.
+        if ((index === 0 || sql[index - 1] === '\n') && /^DELIMITER[ \t]/i.test(sql.slice(index))) {
+            const directive = /^DELIMITER[ \t]+(\S+)[ \t]*\r?(?:\n|$)/i.exec(sql.slice(index));
+            if (!directive || sql.slice(start, index).trim()) {
+                throw new Error('Diretiva DELIMITER inválida ou após SQL incompleto.');
+            }
+            delimiter = directive[1];
+            index += directive[0].length - 1;
+            start = index + 1;
+            continue;
+        }
         if (char === '-' && next === '-' && (index + 2 === sql.length || /\s/.test(sql[index + 2]))) {
             lineComment = true; index += 1; continue;
         }
         if (char === '#') { lineComment = true; continue; }
         if (char === '/' && next === '*') { blockComment = true; index += 1; continue; }
         if (char === "'" || char === '"' || char === '`') { quote = char; continue; }
-        if (char === ';') {
+        if (sql.startsWith(delimiter, index)) {
             const statement = sql.slice(start, index).trim();
             if (statement) statements.push(statement);
+            index += delimiter.length - 1;
             start = index + 1;
         }
     }
@@ -186,6 +199,20 @@ async function runMigrations({ connection, migrationsDir, logger = console }) {
                 `);
                 if (Number(state.colunas) || Number(state.tabelas)) {
                     throw new Error('MIGRATION_020_PARTIAL: examine o schema e o backup antes de retomar.');
+                }
+            }
+            if (migration.version === '021_financial_foundation.sql') {
+                // MySQL DDL commits implicitly. Never replay an incomplete foundation.
+                const [[state]] = await connection.query(`
+                    SELECT COUNT(*) AS tabelas FROM information_schema.TABLES
+                    WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN
+                    ('financeiro_sequencias','financeiro_operacoes','financeiro_idempotencia',
+                     'financeiro_origens','financeiro_obrigacoes','financeiro_movimentos',
+                     'financeiro_invalidacoes','financeiro_delegacoes','financeiro_delegacao_locais',
+                     'financeiro_conciliacoes','financeiro_fechamentos','financeiro_eventos')
+                `);
+                if (Number(state.tabelas)) {
+                    throw new Error('MIGRATION_021_PARTIAL: examine o schema e o backup antes de retomar.');
                 }
             }
             if (migration.version === '017_clinical_record_encryption.sql') await assertClean017(connection);
