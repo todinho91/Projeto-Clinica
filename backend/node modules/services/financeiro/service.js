@@ -250,7 +250,7 @@ async function operationResult(c, clinic, operation, replay) {
 
 async function prepare(pool, auth, type, key) {
     if (!TYPES.includes(type)) V.fail(400, 'OPERACAO_INVALIDA');
-    return transaction(pool, auth, ctx => V.prepareProof(ctx, type, key));
+    return transaction(pool, auth, (c, ctx) => V.prepareProof(ctx, type, key));
 }
 async function read(pool, auth, options = {}) {
     return transaction(pool, auth, async (c, ctx, current) => {
