@@ -4,6 +4,10 @@ async function authorize(c, auth) {
     if (!auth || auth.tokenType !== 'clinic' || !Number.isSafeInteger(auth.userId)
         || !Number.isSafeInteger(auth.clinicId) || !Number.isSafeInteger(auth.membershipVersion)
         || !Number.isSafeInteger(auth.authVersion)) V.fail(401, 'SESSAO_INVALIDA');
+    // Primeiro a identidade global, como nos escritores de sessão e suspensão.
+    const [[user]] = await c.execute('SELECT status, auth_versao FROM usuarios WHERE id=? FOR UPDATE', [auth.userId]);
+    if (!user || user.status !== 'ativo' || Number(user.auth_versao) !== auth.authVersion)
+        V.fail(401, 'SESSAO_REVOGADA');
     // Estes registros também são bloqueados pelos UPDATEs de suspensão e revogação.
     const [rows] = await c.execute(
         "SELECT cu.id, cu.papel, cu.status AS vinculo, cu.sessao_versao, u.status AS usuario, u.auth_versao, " +

@@ -128,17 +128,20 @@ test('API financeira em MySQL 8 descartável', { skip: process.env.FINANCE_API_T
         // O escritor de suspensão bloqueia a mesma identidade e invalida a sessão.
         const blocker = await mysql.createConnection({ host: process.env.DB_HOST, user: process.env.DB_USER,
             password: process.env.DB_PASSWORD, database: process.env.DB_DATABASE });
+        const suspendedProof = await prepare(a, 'criar');
         try {
             await blocker.beginTransaction();
             await blocker.execute('SELECT id FROM usuarios WHERE id=? FOR UPDATE', [a.user]);
             await blocker.execute('SELECT usuario_id FROM identidades_profissionais WHERE usuario_id=? FOR UPDATE', [a.user]);
-            const pending = request(a, 'POST', '/operacoes/preparar', { tipo: 'criar' });
+            const pending = run(a, 'criar', expense, suspendedProof);
             await new Promise(resolve => setTimeout(resolve, 150));
             await blocker.execute("UPDATE identidades_profissionais SET status_verificacao='suspensa' WHERE usuario_id=?", [a.user]);
             await blocker.execute('UPDATE usuarios SET auth_versao=auth_versao+1 WHERE id=?', [a.user]);
             await blocker.execute('UPDATE clinica_usuarios SET sessao_versao=sessao_versao+1 WHERE usuario_id=?', [a.user]);
             await blocker.commit();
-            assert.ok([401, 403].includes((await pending).status));
+            const denied = await pending;
+            assert.ok([401, 403, 409].includes(denied.status), JSON.stringify(denied));
+            assert.equal((await c.execute('SELECT id FROM financeiro_operacoes WHERE clinica_id=? AND id=?', [a.clinic, suspendedProof.id]))[0].length, 0);
         } finally { await blocker.rollback().catch(() => {}); await blocker.end(); }
         assert.ok([401, 403].includes((await request(a, 'GET', '/caixa')).status));
         assert.equal((await request(b, 'GET', '/caixa')).body.caixa.saldo_centavos, '0');
