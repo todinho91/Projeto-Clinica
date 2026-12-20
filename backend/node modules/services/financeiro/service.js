@@ -1,0 +1,284 @@
+const V = require('./validation');
+
+async function authorize(c, auth) {
+    if (!auth || auth.tokenType !== 'clinic' || !Number.isSafeInteger(auth.userId)
+        || !Number.isSafeInteger(auth.clinicId) || !Number.isSafeInteger(auth.membershipVersion)
+        || !Number.isSafeInteger(auth.authVersion)) V.fail(401, 'SESSAO_INVALIDA');
+    // Estes registros também são bloqueados pelos UPDATEs de suspensão e revogação.
+    const [rows] = await c.execute(
+        "SELECT cu.id, cu.papel, cu.status AS vinculo, cu.sessao_versao, u.status AS usuario, u.auth_versao, " +
+        "cl.status AS clinica, cl.timezone, cp.status AS consultorio, cp.titular_usuario_id, " +
+        "ip.status_verificacao, p.status AS profissional " +
+        "FROM clinica_usuarios cu JOIN usuarios u ON u.id=cu.usuario_id JOIN clinicas cl ON cl.id=cu.clinica_id " +
+        "JOIN consultorios_profissionais cp ON cp.clinica_id=cu.clinica_id " +
+        "JOIN identidades_profissionais ip ON ip.usuario_id=cp.titular_usuario_id " +
+        "JOIN profissionais p ON p.clinica_id=cu.clinica_id AND p.usuario_id=cu.usuario_id " +
+        "WHERE cu.clinica_id=? AND cu.usuario_id=? FOR UPDATE", [auth.clinicId, auth.userId]);
+    const r = rows[0];
+    if (!r || r.vinculo !== 'ativo' || r.usuario !== 'ativo' || r.clinica !== 'ativa'
+        || Number(r.sessao_versao) !== auth.membershipVersion || Number(r.auth_versao) !== auth.authVersion)
+        V.fail(401, 'SESSAO_REVOGADA');
+    if (r.papel !== 'profissional' || String(r.titular_usuario_id) !== String(auth.userId)
+        || r.consultorio !== 'ativo' || r.profissional !== 'ativo' || r.status_verificacao !== 'verificada')
+        V.fail(403, 'TITULAR_VERIFICADO_OBRIGATORIO');
+    return { clinic: String(auth.clinicId), actor: String(r.id), user: auth.userId, zone: r.timezone };
+}
+
+async function sequence(c, clinic, advance) {
+    await c.execute('INSERT INTO financeiro_sequencias (clinica_id,ultimo) VALUES (?,0) ON DUPLICATE KEY UPDATE ultimo=ultimo', [clinic]);
+    const [[row]] = await c.execute('SELECT CAST(ultimo AS CHAR) AS n FROM financeiro_sequencias WHERE clinica_id=? FOR UPDATE', [clinic]);
+    if (!advance) return row.n;
+    await c.execute('UPDATE financeiro_sequencias SET ultimo=ultimo+1 WHERE clinica_id=?', [clinic]);
+    return String(BigInt(row.n) + 1n);
+}
+
+async function transaction(pool, auth, work) {
+    const c = await pool.getConnection();
+    try {
+        await c.query("SET time_zone = '+00:00'");
+        await c.beginTransaction();
+        const ctx = await authorize(c, auth);
+        const cut = await sequence(c, ctx.clinic, false);
+        const result = await work(c, ctx, cut);
+        await c.commit();
+        return result;
+    } catch (error) {
+        await c.rollback().catch(() => {});
+        if (['ER_LOCK_DEADLOCK', 'ER_LOCK_WAIT_TIMEOUT'].includes(error.code)) V.fail(409, 'CONCORRENCIA_REPETIR_MESMO_ID');
+        throw error;
+    } finally { c.release(); }
+}
+
+async function insert(c, sql, params) {
+    await c.execute(sql, params);
+    const [[row]] = await c.query('SELECT CAST(LAST_INSERT_ID() AS CHAR) AS id');
+    return row.id;
+}
+
+// A projeção usa somente eventos conhecidos no corte. Datas de registro são informativas.
+async function project(c, clinic, cut) {
+    const [events] = await c.execute(
+        "SELECT e.tipo, CAST(e.obrigacao_id AS CHAR) AS oid, CAST(e.movimento_id AS CHAR) AS mid, " +
+        "CAST(e.local_novo_id AS CHAR) AS novo_local, CAST(e.local_anterior_id AS CHAR) AS antigo_local, " +
+        "CAST(e.sequencia AS CHAR) AS seq, e.ordinal, e.operacao_id, e.motivo, " +
+        "CAST(o.origem_id AS CHAR) AS origem, CAST(o.anterior_id AS CHAR) AS anterior, o.revisao, " +
+        "CAST(o.local_id AS CHAR) AS local_id, o.natureza, CAST(o.valor_centavos AS CHAR) AS valor, " +
+        "DATE_FORMAT(o.competencia,'%Y-%m-%d') AS competencia, DATE_FORMAT(o.vencimento,'%Y-%m-%d') AS vencimento, o.descricao, " +
+        "m.tipo AS mtipo, m.direcao, CAST(m.valor_centavos AS CHAR) AS mvalor, m.meio, " +
+        "DATE_FORMAT(m.efetivado_utc,'%Y-%m-%dT%H:%i:%s.%fZ') AS efetivado_utc, m.data_local, m.fuso, CAST(m.original_id AS CHAR) AS original " +
+        "FROM financeiro_eventos e LEFT JOIN financeiro_obrigacoes o ON o.clinica_id=e.clinica_id AND o.id=e.obrigacao_id " +
+        "LEFT JOIN financeiro_movimentos m ON m.clinica_id=e.clinica_id AND m.id=e.movimento_id " +
+        "WHERE e.clinica_id=? AND e.sequencia<=? ORDER BY e.sequencia,e.ordinal LIMIT 10001", [clinic, cut]);
+    if (events.length > 10000) V.fail(503, 'LIMITE_PROJECAO');
+    const obligations = new Map(), movements = new Map();
+    for (const e of events) {
+        if (e.tipo === 'criada') {
+            if (!e.oid || obligations.has(e.oid)) V.fail(500, 'LIVRO_INCONSISTENTE');
+            obligations.set(e.oid, { id: e.oid, origem_id: e.origem, anterior_id: e.anterior,
+                revisao: e.revisao, local_id: e.local_id, natureza: e.natureza, valor_centavos: e.valor,
+                competencia: e.competencia, vencimento: e.vencimento, descricao: e.descricao,
+                estado: 'aberta', versao: 1, pago: 0n });
+            continue;
+        }
+        const o = obligations.get(e.oid);
+        if (!o) V.fail(500, 'LIVRO_INCONSISTENTE');
+        o.versao++;
+        if (e.tipo === 'cancelada' || e.tipo === 'substituida') o.estado = e.tipo;
+        else if (e.tipo === 'retificada_local') o.local_id = e.novo_local;
+        else if (e.tipo === 'baixa' || e.tipo === 'estorno') {
+            if (!e.mid || movements.has(e.mid) || e.mtipo !== e.tipo) V.fail(500, 'LIVRO_INCONSISTENTE');
+            const amount = BigInt(e.mvalor);
+            o.pago += e.tipo === 'baixa' ? amount : -amount;
+            if (o.pago < 0n || o.pago > BigInt(o.valor_centavos)) V.fail(500, 'LIVRO_INCONSISTENTE');
+            movements.set(e.mid, { id: e.mid, obrigacao_id: e.oid, tipo: e.tipo, direcao: e.direcao,
+                valor_centavos: e.mvalor, meio: e.meio, efetivado_utc: e.efetivado_utc,
+                data_local: e.data_local instanceof Date ? e.data_local.toISOString().slice(0,10) : e.data_local,
+                fuso: e.fuso, original_id: e.original, sequencia: e.seq });
+        } else V.fail(500, 'EVENTO_NAO_SUPORTADO');
+    }
+    return { obligations, movements };
+}
+
+function publicObligation(o) {
+    const { pago, ...rest } = o;
+    const open = BigInt(o.valor_centavos) - pago;
+    const active = o.estado === 'aberta';
+    return { ...rest, pago_centavos: String(pago), saldo_centavos: active ? String(open) : '0',
+        estado: active ? (open === 0n ? 'quitada' : pago > 0n ? 'parcial' : 'aberta') : o.estado };
+}
+async function checkLocal(c, clinic, value) {
+    if (value == null) return null;
+    V.id(value);
+    const [rows] = await c.execute("SELECT id FROM consultorio_locais WHERE clinica_id=? AND id=? AND status='ativo' FOR UPDATE", [clinic, value]);
+    if (!rows[0]) V.fail(404, 'LOCAL_NAO_ENCONTRADO');
+    return value;
+}
+function obligation(state, id, expected, allowCancelled = false) {
+    const o = state.obligations.get(V.id(id));
+    if (!o) V.fail(404, 'OBRIGACAO_NAO_ENCONTRADA');
+    if (o.versao !== V.version(expected)) V.fail(409, 'VERSAO_DIVERGENTE');
+    if (o.estado !== 'aberta' && !(allowCancelled && o.estado === 'cancelada')) V.fail(409, 'OBRIGACAO_INATIVA');
+    return o;
+}
+function normalizeCreate(body) {
+    V.fields(body, ['natureza','valor_centavos','competencia','vencimento','local_id','consulta_id','descricao']);
+    if (!['receber','pagar'].includes(body.natureza)) V.fail(400, 'NATUREZA_INVALIDA');
+    if (body.consulta_id != null && body.natureza !== 'receber') V.fail(422, 'CONSULTA_EXIGE_RECEITA');
+    return { natureza: body.natureza, valor_centavos: String(V.money(body.valor_centavos)),
+        competencia: V.date(body.competencia), vencimento: body.vencimento == null ? null : V.date(body.vencimento),
+        local_id: body.local_id == null ? null : V.id(body.local_id),
+        consulta_id: body.consulta_id == null ? null : V.id(body.consulta_id), descricao: V.string(body.descricao, 160) };
+}
+const TYPES = ['criar','baixar','estornar','cancelar','substituir','retificar'];
+function normalize(type, body) {
+    if (!TYPES.includes(type)) V.fail(400, 'OPERACAO_INVALIDA');
+    if (type === 'criar') return normalizeCreate(body);
+    const allowed = { baixar: ['id','versao','valor_centavos','meio','efetivado_em'],
+        estornar: ['id','versao','valor_centavos','efetivado_em','confirmacao','motivo'],
+        cancelar: ['id','versao','motivo'], substituir: ['id','versao','motivo','substituta'],
+        retificar: ['id','versao','motivo','local_id'] };
+    V.fields(body, allowed[type]);
+    const b = { ...body, id: V.id(body.id), versao: V.version(body.versao) };
+    if (['cancelar','substituir','retificar','estornar'].includes(type)) b.motivo = V.string(body.motivo, 500);
+    if (['baixar','estornar'].includes(type)) {
+        b.valor_centavos = String(V.money(body.valor_centavos));
+        if (typeof body.efetivado_em !== 'string') V.fail(400, 'EFETIVACAO_INVALIDA');
+    }
+    if (type === 'baixar' && !['pix','cartao','dinheiro','outro'].includes(body.meio)) V.fail(400, 'MEIO_INVALIDO');
+    if (type === 'estornar' && body.confirmacao !== true) V.fail(422, 'DEVOLUCAO_NAO_CONFIRMADA');
+    if (type === 'retificar') {
+        if (!Object.hasOwn(body, 'local_id')) V.fail(400, 'LOCAL_INVALIDO');
+        b.local_id = body.local_id === null ? null : V.id(body.local_id);
+    }
+    if (type === 'substituir') {
+        V.fields(body.substituta, ['natureza','valor_centavos','competencia','vencimento','local_id','descricao']);
+        b.substituta = normalizeCreate(body.substituta);
+    }
+    return b;
+}
+
+async function execute(pool, auth, type, body, proof, key, signingKey) {
+    const b = normalize(type, body);
+    if (typeof key !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(key)) V.fail(400, 'CHAVE_INVALIDA');
+    return transaction(pool, auth, async (c, ctx, cut) => {
+        const token = V.verifyProof(proof, ctx, type, signingKey);
+        const digest = V.hash({ type, body: b });
+        const [[existing]] = await c.execute('SELECT tipo,hash_canonico,ator_vinculo_id FROM financeiro_operacoes WHERE clinica_id=? AND id=?', [ctx.clinic, token.id]);
+        if (existing) {
+            if (existing.tipo !== type || existing.hash_canonico !== digest || String(existing.ator_vinculo_id) !== ctx.actor)
+                V.fail(409, 'IDEMPOTENCIA_DIVERGENTE');
+            return operationResult(c, ctx.clinic, token.id, true);
+        }
+        if (Date.now() >= token.exp) V.fail(409, 'COMPROVANTE_EXPIRADO');
+        const [[oldKey]] = await c.execute('SELECT operacao_id, expira_em>UTC_TIMESTAMP(6) AS vigente FROM financeiro_idempotencia WHERE clinica_id=? AND chave=?', [ctx.clinic, key]);
+        if (oldKey && Number(oldKey.vigente)) V.fail(409, 'CHAVE_EM_USO');
+        const now = new Date(), today = V.localDay(now, ctx.zone);
+        const state = await project(c, ctx.clinic, cut);
+        const seq = await sequence(c, ctx.clinic, true);
+        await c.execute('INSERT INTO financeiro_operacoes (clinica_id,id,tipo,hash_canonico,ator_vinculo_id) VALUES (?,?,?,?,?)',
+            [ctx.clinic, token.id, type, digest, ctx.actor]);
+        await c.execute('INSERT INTO financeiro_idempotencia (clinica_id,chave,operacao_id,expira_em) VALUES (?,?,?,DATE_ADD(UTC_TIMESTAMP(6),INTERVAL 5 MINUTE)) ON DUPLICATE KEY UPDATE operacao_id=VALUES(operacao_id),expira_em=VALUES(expira_em)',
+            [ctx.clinic, key, token.id]);
+        let ordinal = 0;
+        async function event(kind, oid, mid = null, previous = null, next = null, reason = null) {
+            await c.execute('INSERT INTO financeiro_eventos (clinica_id,sequencia,ordinal,tipo,obrigacao_id,movimento_id,local_anterior_id,local_novo_id,motivo,operacao_id) VALUES (?,?,?,?,?,?,?,?,?,?)',
+                [ctx.clinic, seq, ++ordinal, kind, oid, mid, previous, next, reason, token.id]);
+        }
+        async function create(data, origin = null, previous = null, revision = 1) {
+            if (data.competencia < today) V.fail(422, 'RETROATIVIDADE_BLOQUEADA');
+            await checkLocal(c, ctx.clinic, data.local_id);
+            if (!origin) {
+                if (data.consulta_id) {
+                    const [q] = await c.execute('SELECT id FROM consultas WHERE clinica_id=? AND id=? FOR UPDATE', [ctx.clinic, data.consulta_id]);
+                    if (!q[0]) V.fail(404, 'CONSULTA_NAO_ENCONTRADA');
+                    const [used] = await c.execute('SELECT id FROM financeiro_origens WHERE clinica_id=? AND consulta_id=?', [ctx.clinic, data.consulta_id]);
+                    if (used[0]) V.fail(409, 'CONSULTA_JA_VINCULADA');
+                }
+                origin = await insert(c, 'INSERT INTO financeiro_origens (clinica_id,consulta_id,operacao_id) VALUES (?,?,?)', [ctx.clinic, data.consulta_id, token.id]);
+            }
+            const oid = await insert(c, 'INSERT INTO financeiro_obrigacoes (clinica_id,origem_id,revisao,anterior_id,local_id,natureza,valor_centavos,competencia,vencimento,descricao,operacao_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+                [ctx.clinic, origin, revision, previous, data.local_id, data.natureza, data.valor_centavos, data.competencia, data.vencimento, data.descricao, token.id]);
+            await event('criada', oid);
+            return oid;
+        }
+        if (type === 'criar') await create(b);
+        else if (type === 'baixar' || type === 'estornar') {
+            let o, original = null, medium, direction;
+            if (type === 'baixar') {
+                o = obligation(state, b.id, b.versao);
+                if (BigInt(b.valor_centavos) > BigInt(o.valor_centavos) - o.pago) V.fail(409, 'SALDO_INSUFICIENTE');
+                medium = b.meio;
+                direction = o.natureza === 'receber' ? 'entrada' : 'saida';
+            } else {
+                const m = state.movements.get(b.id);
+                if (!m || m.tipo !== 'baixa') V.fail(404, 'BAIXA_NAO_ENCONTRADA');
+                o = obligation(state, m.obrigacao_id, b.versao);
+                let refunded = 0n;
+                for (const other of state.movements.values()) if (other.original_id === m.id) refunded += BigInt(other.valor_centavos);
+                if (BigInt(b.valor_centavos) > BigInt(m.valor_centavos) - refunded) V.fail(409, 'ESTORNO_EXCEDE_BAIXA');
+                original = m.id; medium = m.meio; direction = m.direcao === 'entrada' ? 'saida' : 'entrada';
+            }
+            const eff = V.effective(b.efetivado_em, ctx.zone, now);
+            const mid = await insert(c, 'INSERT INTO financeiro_movimentos (clinica_id,obrigacao_id,tipo,direcao,valor_centavos,meio,efetivado_utc,data_local,fuso,original_id,operacao_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+                [ctx.clinic, o.id, type === 'baixar' ? 'baixa' : 'estorno', direction, b.valor_centavos, medium, eff.utc, eff.day, ctx.zone, original, token.id]);
+            await event(type === 'baixar' ? 'baixa' : 'estorno', o.id, mid, null, null, b.motivo ?? null);
+        } else {
+            const o = obligation(state, b.id, b.versao, type === 'substituir');
+            if (type === 'retificar') {
+                await checkLocal(c, ctx.clinic, b.local_id);
+                if (o.local_id === b.local_id) V.fail(409, 'LOCAL_INALTERADO');
+                await event('retificada_local', o.id, null, o.local_id, b.local_id, b.motivo);
+            } else {
+                if (o.pago !== 0n) V.fail(409, 'SALDO_LIQUIDO_NAO_ZERO');
+                if (type === 'cancelar') await event('cancelada', o.id, null, null, null, b.motivo);
+                else {
+                    if (b.substituta.natureza !== o.natureza) V.fail(422, 'NATUREZA_IMUTAVEL');
+                    await event('substituida', o.id, null, null, null, b.motivo);
+                    await create(b.substituta, o.origem_id, o.id, o.revisao + 1);
+                }
+            }
+        }
+        await c.execute("INSERT INTO auditoria (clinica_id,usuario_id,acao,entidade_tipo,request_id,metadados) VALUES (?,?,'financeiro_operacao','financeiro',?,?)",
+            [ctx.clinic, ctx.user, 'fin:' + token.id, JSON.stringify({ operacao_id: token.id, tipo: type, sequencia: seq })]);
+        return operationResult(c, ctx.clinic, token.id, false);
+    });
+}
+async function operationResult(c, clinic, operation, replay) {
+    const [rows] = await c.execute('SELECT CAST(sequencia AS CHAR) AS sequencia,tipo,CAST(obrigacao_id AS CHAR) AS obrigacao_id,CAST(movimento_id AS CHAR) AS movimento_id FROM financeiro_eventos WHERE clinica_id=? AND operacao_id=? ORDER BY ordinal', [clinic, operation]);
+    return { id: operation, repetida: replay, eventos: rows };
+}
+
+async function prepare(pool, auth, type, key) {
+    if (!TYPES.includes(type)) V.fail(400, 'OPERACAO_INVALIDA');
+    return transaction(pool, auth, ctx => V.prepareProof(ctx, type, key));
+}
+async function read(pool, auth, options = {}) {
+    return transaction(pool, auth, async (c, ctx, current) => {
+        const cut = options.cut ?? current;
+        if (typeof cut !== 'string' || !/^(0|[1-9]\d{0,19})$/.test(cut) || BigInt(cut) > BigInt(current)) V.fail(400, 'CORTE_INVALIDO');
+        const state = await project(c, ctx.clinic, cut);
+        if (options.id) {
+            const o = state.obligations.get(V.id(options.id));
+            if (!o) V.fail(404, 'OBRIGACAO_NAO_ENCONTRADA');
+            return { corte: cut, obrigacao: publicObligation(o) };
+        }
+        const obligations = [...state.obligations.values()].map(publicObligation);
+        const movements = [...state.movements.values()];
+        let entries = 0n, exits = 0n;
+        for (const m of movements) {
+            if (m.direcao === 'entrada') entries += BigInt(m.valor_centavos);
+            else exits += BigInt(m.valor_centavos);
+        }
+        return { corte: cut, fuso: ctx.zone, obrigacoes: obligations, movimentos: movements,
+            caixa: { entradas_centavos: String(entries), saidas_centavos: String(exits), saldo_centavos: String(entries - exits) } };
+    });
+}
+async function operation(pool, auth, operationId) {
+    return transaction(pool, auth, async (c, ctx) => {
+        if (typeof operationId !== 'string' || !/^[0-9a-f-]{36}$/.test(operationId)) V.fail(400, 'ID_INVALIDO');
+        const [rows] = await c.execute('SELECT id FROM financeiro_operacoes WHERE clinica_id=? AND id=? AND ator_vinculo_id=?', [ctx.clinic, operationId, ctx.actor]);
+        if (!rows[0]) V.fail(404, 'OPERACAO_NAO_ENCONTRADA');
+        return operationResult(c, ctx.clinic, operationId, true);
+    });
+}
+module.exports = { prepare, execute, read, operation, TYPES };

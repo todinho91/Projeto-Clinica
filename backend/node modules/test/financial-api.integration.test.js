@@ -1,0 +1,150 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const { randomBytes } = require('node:crypto');
+
+test('API financeira em MySQL 8 descartável', { skip: process.env.FINANCE_API_TEST !== '1', timeout: 120000 }, async () => {
+    assert.equal(process.env.TEST_DB_HOST, '127.0.0.1');
+    assert.equal(process.env.TEST_DB_DATABASE, 'vitalis_finance_b2_test');
+    assert.equal(Number(process.env.TEST_DB_PORT || 3306), 3306);
+    Object.assign(process.env, {
+        NODE_ENV: 'test', FINANCE_SYNTHETIC_API: '1',
+        DB_HOST: '127.0.0.1', DB_PORT: '3306', DB_DATABASE: process.env.TEST_DB_DATABASE,
+        DB_USER: process.env.TEST_DB_USER, DB_PASSWORD: process.env.TEST_DB_PASSWORD,
+        JWT_SECRET: randomBytes(32).toString('hex'), FINANCE_OPERATION_KEY: randomBytes(32).toString('hex')
+    });
+    const mysql = require('mysql2/promise');
+    const { runMigrations } = require('../scripts/db/migrator');
+    const c = await mysql.createConnection({ host: process.env.DB_HOST, port: 3306, user: process.env.DB_USER,
+        password: process.env.DB_PASSWORD, database: process.env.DB_DATABASE, timezone: 'Z' });
+    let server, pool;
+    try {
+        const [[info]] = await c.query('SELECT DATABASE() AS db, VERSION() AS version, @@port AS port');
+        assert.equal(info.db, 'vitalis_finance_b2_test');
+        assert.match(info.version, /^8\./);
+        assert.equal(Number(info.port), 3306);
+        const [[tables]] = await c.query('SELECT COUNT(*) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()');
+        assert.equal(Number(tables.n), 0, 'schema exclusivo e vazio');
+        await runMigrations({ connection: c, migrationsDir: path.resolve(__dirname, '../../database/migrations'), logger: { info() {} } });
+        const insert = async (sql, args) => (await c.execute(sql, args))[0].insertId;
+        async function fixture(suffix) {
+            const clinic = await insert("INSERT INTO clinicas (nome,slug,timezone) VALUES (?,?,'UTC')", ['Clínica ' + suffix, 'fin-' + suffix]);
+            const user = await insert('INSERT INTO usuarios (nome,email,senha_hash) VALUES (?,?,?)', ['Titular ' + suffix, suffix + '@example.test', 'synthetic-only']);
+            const member = await insert("INSERT INTO clinica_usuarios (clinica_id,usuario_id,papel) VALUES (?,?,'profissional')", [clinic, user]);
+            await insert("INSERT INTO identidades_profissionais (usuario_id,tipo_profissional,conselho_tipo,conselho_numero,conselho_uf,status_verificacao) VALUES (?,'Medicina','CRM',?,'PR','verificada')", [user, suffix]);
+            const professional = await insert("INSERT INTO profissionais (clinica_id,usuario_id,nome_exibicao) VALUES (?,?,'Sintético')", [clinic, user]);
+            await insert('INSERT INTO consultorios_profissionais (clinica_id,titular_usuario_id) VALUES (?,?)', [clinic, user]);
+            const local = await insert("INSERT INTO consultorio_locais (clinica_id,nome,endereco_linha,cidade,uf) VALUES (?,'Local','Rua sintética','Cidade','PR')", [clinic]);
+            const patient = await insert("INSERT INTO pacientes (clinica_id,nome) VALUES (?,'Paciente sintético')", [clinic]);
+            const consultation = await insert("INSERT INTO consultas (clinica_id,paciente_id,profissional_id,inicio_em,fim_em,criado_por_usuario_id) VALUES (?,?,?,'2030-01-01 12:00:00','2030-01-01 13:00:00',?)", [clinic, patient, professional, user]);
+            return { clinic, user, member, local, consultation };
+        }
+        const a = await fixture('101'), b = await fixture('102');
+        const auth = require('../controllers/authController');
+        const app = require('../server');
+        pool = require('../config/database');
+        server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+        const base = 'http://127.0.0.1:' + server.address().port + '/api/financeiro/v1';
+        const token = f => auth.clinicToken(f.user, f.clinic, 1, 1);
+        async function request(f, method, route, data, key) {
+            const res = await fetch(base + route, { method, headers: {
+                Authorization: 'Bearer ' + token(f), 'Content-Type': 'application/json',
+                ...(key ? { 'Idempotency-Key': key } : {})
+            }, ...(data ? { body: JSON.stringify(data) } : {}) });
+            return { status: res.status, body: await res.json() };
+        }
+        async function prepare(f, tipo) {
+            const r = await request(f, 'POST', '/operacoes/preparar', { tipo });
+            assert.equal(r.status, 200, JSON.stringify(r.body));
+            return r.body;
+        }
+        async function run(f, tipo, dados, p = null, key = null) {
+            p ||= await prepare(f, tipo);
+            return request(f, 'POST', '/operacoes/' + tipo + '/executar',
+                { dados, comprovante: p.comprovante }, key || p.id);
+        }
+        const today = new Date().toISOString().slice(0, 10);
+        const effective = () => new Date(Date.now() - 100).toISOString();
+        const create = { natureza: 'receber', valor_centavos: '10000', competencia: today,
+            descricao: 'Receita sintética', local_id: String(a.local), consulta_id: String(a.consultation) };
+        const proof = await prepare(a, 'criar');
+        let r = await run(a, 'criar', create, proof);
+        assert.equal(r.status, 200, JSON.stringify(r.body));
+        const oid = r.body.eventos[0].obrigacao_id, cut = r.body.eventos[0].sequencia;
+        await c.execute('UPDATE financeiro_idempotencia SET expira_em=UTC_TIMESTAMP() - INTERVAL 1 SECOND WHERE clinica_id=?', [a.clinic]);
+        assert.equal((await run(a, 'criar', create, proof)).body.repetida, true);
+        assert.equal((await run(a, 'criar', { ...create, valor_centavos: '10001' }, proof)).status, 409);
+        assert.equal((await run(b, 'criar', create, proof)).status, 403);
+        assert.equal((await request(b, 'GET', '/obrigacoes/' + oid)).status, 404);
+        assert.equal((await run(a, 'criar', create)).status, 409);
+        assert.equal((await run(a, 'criar', { ...create, valor_centavos: '10000001' })).status, 400);
+        const payment = (id, versao, valor_centavos) => ({ id, versao, valor_centavos, meio: 'pix', efetivado_em: effective() });
+        r = await run(a, 'baixar', payment(oid, 1, '3333'));
+        assert.equal(r.status, 200, JSON.stringify(r.body));
+        const firstMovement = r.body.eventos[0].movimento_id;
+        assert.equal((await run(a, 'substituir', { id: oid, versao: 2, motivo: 'Correção', substituta: { natureza: 'receber', valor_centavos: '12000', competencia: today, descricao: 'Revisão' } })).status, 409);
+        r = await run(a, 'baixar', payment(oid, 2, '6667'));
+        assert.equal(r.status, 200, JSON.stringify(r.body));
+        assert.equal((await run(a, 'baixar', payment(oid, 3, '1'))).status, 409);
+        r = await run(a, 'retificar', { id: oid, versao: 3, local_id: null, motivo: 'Local corrigido' });
+        assert.equal(r.status, 200, JSON.stringify(r.body));
+        const old = await request(a, 'GET', '/obrigacoes/' + oid + '?corte=' + cut);
+        assert.equal(old.body.obrigacao.local_id, String(a.local));
+        assert.equal(old.body.obrigacao.pago_centavos, '0');
+        r = await run(a, 'estornar', { id: firstMovement, versao: 4, valor_centavos: '3333',
+            efetivado_em: effective(), confirmacao: true, motivo: 'Devolução sintética' });
+        assert.equal(r.status, 200, JSON.stringify(r.body));
+        assert.equal((await run(a, 'estornar', { id: firstMovement, versao: 5, valor_centavos: '1',
+            efetivado_em: effective(), confirmacao: true, motivo: 'Excesso' })).status, 409);
+        const expense = { natureza: 'pagar', valor_centavos: '5000', competencia: today, descricao: 'Despesa sintética' };
+        r = await run(a, 'criar', expense);
+        const eid = r.body.eventos[0].obrigacao_id;
+        const concurrent = await Promise.all([run(a, 'baixar', payment(eid, 1, '3000')), run(a, 'baixar', payment(eid, 1, '3000'))]);
+        assert.deepEqual(concurrent.map(x => x.status).sort(), [200, 409]);
+        const em = concurrent.find(x => x.status === 200).body.eventos[0].movimento_id;
+        assert.equal((await run(a, 'baixar', payment(eid, 2, '2000'))).status, 200);
+        assert.equal((await run(a, 'estornar', { id: em, versao: 3, valor_centavos: '3000',
+            efetivado_em: effective(), confirmacao: true, motivo: 'Devolução' })).status, 200);
+        const cash = await request(a, 'GET', '/caixa');
+        assert.equal(cash.body.caixa.saldo_centavos, '4667');
+        // Alterações clínicas não produzem lançamentos financeiros.
+        await c.execute("UPDATE consultas SET inicio_em=inicio_em+INTERVAL 1 DAY,fim_em=fim_em+INTERVAL 1 DAY WHERE clinica_id=? AND id=?", [a.clinic, a.consultation]);
+        assert.deepEqual((await request(a, 'GET', '/caixa')).body, cash.body);
+        await c.execute("UPDATE consultas SET status='cancelada' WHERE clinica_id=? AND id=?", [a.clinic, a.consultation]);
+        assert.deepEqual((await request(a, 'GET', '/caixa')).body, cash.body);
+        r = await run(a, 'criar', { ...expense, valor_centavos: '100' });
+        const empty = r.body.eventos[0].obrigacao_id;
+        assert.equal((await run(a, 'cancelar', { id: empty, versao: 1, motivo: 'Cancelamento' })).status, 200);
+        r = await run(a, 'substituir', { id: empty, versao: 2, motivo: 'Substituição',
+            substituta: { ...expense, valor_centavos: '200' } });
+        assert.equal(r.status, 200, JSON.stringify(r.body));
+        // Falha de auditoria deve desfazer operação, evento e sequência.
+        const rollbackProof = await prepare(a, 'criar');
+        await c.query("CREATE TRIGGER fin_test_audit_fail BEFORE INSERT ON auditoria FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic failure'");
+        try { assert.equal((await run(a, 'criar', expense, rollbackProof)).status, 500); }
+        finally { await c.query('DROP TRIGGER fin_test_audit_fail'); }
+        assert.equal((await request(a, 'GET', '/operacoes/' + rollbackProof.id)).status, 404);
+        assert.equal((await run(a, 'criar', expense, rollbackProof)).status, 200);
+        // O escritor de suspensão bloqueia a mesma identidade e invalida a sessão.
+        const blocker = await mysql.createConnection({ host: process.env.DB_HOST, user: process.env.DB_USER,
+            password: process.env.DB_PASSWORD, database: process.env.DB_DATABASE });
+        try {
+            await blocker.beginTransaction();
+            await blocker.execute('SELECT id FROM usuarios WHERE id=? FOR UPDATE', [a.user]);
+            await blocker.execute('SELECT usuario_id FROM identidades_profissionais WHERE usuario_id=? FOR UPDATE', [a.user]);
+            const pending = request(a, 'POST', '/operacoes/preparar', { tipo: 'criar' });
+            await new Promise(resolve => setTimeout(resolve, 150));
+            await blocker.execute("UPDATE identidades_profissionais SET status_verificacao='suspensa' WHERE usuario_id=?", [a.user]);
+            await blocker.execute('UPDATE usuarios SET auth_versao=auth_versao+1 WHERE id=?', [a.user]);
+            await blocker.execute('UPDATE clinica_usuarios SET sessao_versao=sessao_versao+1 WHERE usuario_id=?', [a.user]);
+            await blocker.commit();
+            assert.ok([401, 403].includes((await pending).status));
+        } finally { await blocker.rollback().catch(() => {}); await blocker.end(); }
+        assert.ok([401, 403].includes((await request(a, 'GET', '/caixa')).status));
+        assert.equal((await request(b, 'GET', '/caixa')).body.caixa.saldo_centavos, '0');
+    } finally {
+        if (server) await new Promise(resolve => server.close(resolve));
+        if (pool) await pool.end();
+        await c.end();
+    }
+});
