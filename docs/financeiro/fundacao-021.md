@@ -8,7 +8,7 @@ A [ADR-007](../adr/ADR-007-financeiro-profissional.md) e o [modelo](modelo-dados
 - Origens referenciam consultas do mesmo tenant e mantêm a unicidade da consulta. Obrigações preservam origem, revisão e antecessora. Valores positivos são inteiros em centavos, limitados a 10.000.000, com moeda BRL.
 - Movimentos referenciam obrigação e, no estorno, o movimento original no mesmo tenant e obrigação. Invalidações integrais são registros separados e não representam saída de caixa.
 - Eventos ordenados por sequência e ordinal sustentam reconstrução histórica. Conciliações e fechamentos preservam seus registros. Triggers rejeitam UPDATE e DELETE no livro, origens, obrigações, operações e eventos.
-- Delegações pertencem ao vínculo do tenant, por capacidade e versão, com escopo explícito e locais referenciados por chaves compostas. A unicidade permite uma concessão não revogada por capacidade e vínculo. A aplicação futura deve validar titular, papel, locais não vazios quando selecionados, e revogação.
+- Delegações pertencem ao vínculo do tenant, por capacidade e versão, com escopo explícito e locais referenciados por chaves compostas. A unicidade permite uma concessão consolidada não revogada por capacidade e vínculo. A concessão inicia sem selo, recebe os locais e é consolidada na mesma transação. Triggers impedem alterações dos campos, inclusão de locais após o selo, alteração ou exclusão de locais e exclusão da concessão. Somente o selo inicial e a revogação são permitidos. Uma nova concessão exige outra versão. Registros sem selo não autorizam acesso. A aplicação futura deve validar titular, papel, locais não vazios quando selecionados, e revogação.
 - Não há exclusão em cascata. Restrições de tipo do movimento original, soma de saldos, cadeia de revisões consecutivas, evidência de invalidação, estado do vínculo e consistência entre tipo de evento e referências exigem validação transacional futura. A aplicação deve rejeitar comandos fora dessas regras.
 
 ## Protocolo proposto
@@ -20,15 +20,15 @@ A [ADR-007](../adr/ADR-007-financeiro-profissional.md) e o [modelo](modelo-dados
 5. Gravar efeitos, eventos com sequência crescente e ordinal, e auditoria na mesma transação. Confirmar juntos. Deadlock ou timeout exige rollback integral; repetir com o mesmo ID.
 6. Capturar cortes de relatório sob o mesmo lock da sequência. Timestamps são informativos e não substituem o corte.
 
-Ainda não existe executor desse protocolo. A sequência e o esquema não concedem autorização por si mesmos. O fuso histórico e a data local acompanham a efetivação UTC; a conexão operacional futura deve usar UTC. A transferência de pagamentos entre revisões fica bloqueada.
+Ainda não existe executor desse protocolo. A sequência e o esquema não concedem autorização por si mesmos. O banco garante referências por tenant, unicidade, limites monetários, imutabilidade do livro e das concessões consolidadas e transições de selo e revogação. A aplicação deve controlar versões crescentes, rejeitar concessões sem selo, verificar capacidades e escopos atuais, gravar operação, efeito, sequência e eventos na mesma transação e capturar cortes sob o lock. O esquema sozinho não exige eventos para cada operação nem impede inserção de eventos fora da sequência corrente. Esses invariantes dependem do protocolo transacional e de privilégios restritos. O fuso histórico e a data local acompanham a efetivação UTC; a conexão operacional futura deve usar UTC. A transferência de pagamentos entre revisões fica bloqueada.
 
 ## Migration e recuperação
 
-SHA-256 da migration 021: `8ba47e6f779b044fe3287ef640031898431fe94d311b3b2b1b4358ac051a8e6b`.
+SHA-256 da migration 021: `b5cc93c95691858f94b782664a9d979a723651b4eefcbebdd2475937f6a5fd5a`.
 
 A instalação é aditiva. O migrador verifica a presença de qualquer tabela 021 antes de iniciar uma execução sem ledger e interrompe com `MIGRATION_021_PARTIAL`. DDL MySQL confirma implicitamente. Em falha, preservar evidências e investigar o schema e o backup. Não repetir nem remover estruturas automaticamente. A inspeção não substitui validação manual de triggers e constraints após falha.
 
-O CI usa serviços MySQL 8 novos para instalação, upgrade a partir de 020 e simulação de DDL parcial. Os testes conferem o nome exato do schema, versão, porta e ausência de tabelas antes de migrar. Nunca apontar esses testes a bancos existentes.
+O executor reconhece diretivas DELIMITER para triggers compostas e envia cada trigger como uma única instrução. O CI usa serviços MySQL 8 novos para instalação, upgrade a partir de 020 e simulação de DDL parcial. Os testes conferem o nome exato do schema, versão, porta e ausência de tabelas antes de migrar. Nunca apontar esses testes a bancos existentes.
 
 ## Pendências
 

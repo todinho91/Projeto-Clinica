@@ -12,6 +12,7 @@ function checksum(sql) {
 function splitSqlStatements(sql) {
     const statements = [];
     let start = 0;
+    let delimiter = ';';
     let quote = null;
     let lineComment = false;
     let blockComment = false;
@@ -33,15 +34,27 @@ function splitSqlStatements(sql) {
             }
             continue;
         }
+        // DELIMITER is a migration-file directive, never sent to MySQL.
+        if ((index === 0 || sql[index - 1] === '\n') && /^DELIMITER[ \t]/i.test(sql.slice(index))) {
+            const directive = /^DELIMITER[ \t]+(\S+)[ \t]*\r?(?:\n|$)/i.exec(sql.slice(index));
+            if (!directive || sql.slice(start, index).trim()) {
+                throw new Error('Diretiva DELIMITER inválida ou após SQL incompleto.');
+            }
+            delimiter = directive[1];
+            index += directive[0].length - 1;
+            start = index + 1;
+            continue;
+        }
         if (char === '-' && next === '-' && (index + 2 === sql.length || /\s/.test(sql[index + 2]))) {
             lineComment = true; index += 1; continue;
         }
         if (char === '#') { lineComment = true; continue; }
         if (char === '/' && next === '*') { blockComment = true; index += 1; continue; }
         if (char === "'" || char === '"' || char === '`') { quote = char; continue; }
-        if (char === ';') {
+        if (sql.startsWith(delimiter, index)) {
             const statement = sql.slice(start, index).trim();
             if (statement) statements.push(statement);
+            index += delimiter.length - 1;
             start = index + 1;
         }
     }

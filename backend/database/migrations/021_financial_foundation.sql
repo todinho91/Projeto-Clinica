@@ -123,8 +123,9 @@ CREATE TABLE financeiro_delegacoes (
     escopo ENUM('todos_locais','locais_selecionados') NOT NULL,
     versao INT UNSIGNED NOT NULL,
     concedida_por_vinculo_id BIGINT UNSIGNED NOT NULL,
+    consolidada_em TIMESTAMP(6) NULL,
     revogado_em TIMESTAMP(6) NULL,
-    ativa TINYINT GENERATED ALWAYS AS (IF(revogado_em IS NULL, 1, NULL)) STORED,
+    ativa TINYINT GENERATED ALWAYS AS (IF(consolidada_em IS NOT NULL AND revogado_em IS NULL, 1, NULL)) STORED,
     operacao_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     registrado_em TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     PRIMARY KEY (id),
@@ -243,3 +244,58 @@ CREATE TRIGGER trg_fin_eventos_update BEFORE UPDATE ON financeiro_eventos
 FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Registro financeiro imutavel';
 CREATE TRIGGER trg_fin_eventos_delete BEFORE DELETE ON financeiro_eventos
 FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Registro financeiro imutavel';
+
+DELIMITER $$
+-- A concessão é montada e selada na mesma transação. Apenas o selo e a
+-- revogação podem mudar. O lock no pai serializa inserção de local e selo.
+CREATE TRIGGER trg_fin_del_insert BEFORE INSERT ON financeiro_delegacoes
+FOR EACH ROW
+BEGIN
+    IF NEW.consolidada_em IS NOT NULL OR NEW.revogado_em IS NOT NULL THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Concessao deve iniciar sem selo';
+    END IF;
+END$$
+CREATE TRIGGER trg_fin_del_update BEFORE UPDATE ON financeiro_delegacoes
+FOR EACH ROW
+BEGIN
+    DECLARE quantidade BIGINT DEFAULT 0;
+    IF NOT (NEW.id <=> OLD.id) OR NOT (NEW.clinica_id <=> OLD.clinica_id)
+       OR NOT (NEW.vinculo_id <=> OLD.vinculo_id) OR NOT (NEW.capacidade <=> OLD.capacidade)
+       OR NOT (NEW.escopo <=> OLD.escopo) OR NOT (NEW.versao <=> OLD.versao)
+       OR NOT (NEW.concedida_por_vinculo_id <=> OLD.concedida_por_vinculo_id)
+       OR NOT (NEW.operacao_id <=> OLD.operacao_id) OR NOT (NEW.registrado_em <=> OLD.registrado_em) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Concessao imutavel';
+    END IF;
+    IF OLD.consolidada_em IS NULL AND NEW.consolidada_em IS NOT NULL AND NEW.revogado_em IS NULL THEN
+        SELECT COUNT(*) INTO quantidade FROM financeiro_delegacao_locais
+        WHERE clinica_id=OLD.clinica_id AND delegacao_id=OLD.id FOR UPDATE;
+        IF (OLD.escopo='locais_selecionados' AND quantidade=0)
+           OR (OLD.escopo='todos_locais' AND quantidade<>0) THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Escopo de concessao invalido';
+        END IF;
+        SET NEW.consolidada_em = CURRENT_TIMESTAMP(6);
+    ELSEIF OLD.consolidada_em IS NOT NULL AND NEW.consolidada_em <=> OLD.consolidada_em
+           AND OLD.revogado_em IS NULL AND NEW.revogado_em IS NOT NULL THEN
+        SET NEW.revogado_em = CURRENT_TIMESTAMP(6);
+    ELSE
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Transicao de concessao invalida';
+    END IF;
+END$$
+CREATE TRIGGER trg_fin_del_delete BEFORE DELETE ON financeiro_delegacoes
+FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Concessao imutavel'$$
+CREATE TRIGGER trg_fin_del_local_insert BEFORE INSERT ON financeiro_delegacao_locais
+FOR EACH ROW
+BEGIN
+    DECLARE selo TIMESTAMP(6);
+    DECLARE escopo_atual VARCHAR(30);
+    SELECT consolidada_em, escopo INTO selo, escopo_atual FROM financeiro_delegacoes
+    WHERE clinica_id=NEW.clinica_id AND id=NEW.delegacao_id FOR UPDATE;
+    IF selo IS NOT NULL OR escopo_atual IS NULL OR escopo_atual <> 'locais_selecionados' THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Locais de concessao imutaveis';
+    END IF;
+END$$
+CREATE TRIGGER trg_fin_del_local_update BEFORE UPDATE ON financeiro_delegacao_locais
+FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Locais de concessao imutaveis'$$
+CREATE TRIGGER trg_fin_del_local_delete BEFORE DELETE ON financeiro_delegacao_locais
+FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Locais de concessao imutaveis'$$
+DELIMITER ;
