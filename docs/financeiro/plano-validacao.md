@@ -22,6 +22,11 @@ Referência [ADR-007](../adr/ADR-007-financeiro-profissional.md). Cada etapa exi
 | Novo ID para despesa semelhante | Sinalizar possível duplicidade sem mesclar automaticamente. |
 | Duas baixas ou estornos concorrentes | Locks limitam ao saldo. Verificar conexões independentes, movimentos e auditoria persistidos. |
 | Correção de obrigação cancelada ou incorreta | Cadeia preservada, uma origem de consulta e uma revisão vigente, sem editar movimentos. Rollback de falha intermediária. |
+| Correção de local de consulta paga | Retificação de metadados na mesma obrigação. Baixa e caixa preservados, sem devolução fictícia. Relatório anterior mantém local conhecido no corte. |
+| Correção de obrigação com pagamento parcial | Substituição retorna 409, sem transferência de pagamento, estorno automático ou efeito parcial. Devolução real exige operação explícita. |
+| Invalidação de baixa registrada por engano | Exigir titular, evidência e ausência de devolução. Evento corrige projeção sem saída fictícia e preserva histórico. |
+| Cancelamento posterior ao corte do relatório | Corte anterior mantém obrigação aberta. Novo corte mostra cancelamento e ajuste quando aplicável. |
+| Reprodução após substituição | Mesmo corte, referência, fuso e versão reproduzem estados, saldos e totais anteriores. Testar commit concorrente durante captura do corte. |
 | Falha de auditoria, deadlock ou timeout | Rollback integral, sem efeito ou operação órfã. Repetição usa o mesmo ID. |
 | Delegação por local e capacidade | Sem acesso a local não concedido, registros sem local ou totais externos. FKs rejeitam vínculo de outro tenant. |
 | Revogação ou suspensão concorrente | Nenhuma escrita após revogação efetiva. Sessão antiga e download negados; reativação não restaura delegação. |
@@ -38,8 +43,8 @@ Usar dados sintéticos e bancos novos descartáveis. Testar autorização por HT
 
 ## Riscos e decisões abertas
 
-- Aprovar retenção de identificadores mínimos, exportações e histórico, inclusive descarte e rejeição de replays antigos.
-- Definir fechamento, reabertura, classificação de taxas e limites operacionais de retroatividade. Correções retroativas exigem revisão de relatórios afetados.
+- Aprovar retenção de identificadores mínimos, exportações e histórico, inclusive descarte e rejeição de replays antigos. Validar custo de serialização da sequência por tenant e estratégia de restauração dos cortes.
+- Definir fechamento, reabertura, classificação de taxas e limites operacionais de retroatividade. Aprovar critérios de evidência para invalidação de baixa errada e eventual transferência de pagamentos entre revisões. Até lá, bloquear substituição com saldo líquido pago. Correções retroativas exigem revisão de relatórios afetados.
 - Definir recuperação excepcional de acesso suspenso, guarda, backups e restauração. Validar requisitos fiscais, profissionais e de privacidade antes de dados reais.
 - IDs diferentes para intenções manuais iguais podem gerar duplicidade sem confirmação humana. Não há garantia de conciliação bancária.
 - Revisar a fronteira da #24. As issues permanecem abertas e não há conformidade jurídica ou contábil comprovada.
