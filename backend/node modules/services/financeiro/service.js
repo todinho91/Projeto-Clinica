@@ -59,23 +59,47 @@ async function insert(c, sql, params) {
     return row.id;
 }
 
-// A projeção usa somente eventos conhecidos no corte. Datas de registro são informativas.
-async function project(c, clinic, cut) {
-    const [events] = await c.execute(
-        "SELECT e.tipo, CAST(e.obrigacao_id AS CHAR) AS oid, CAST(e.movimento_id AS CHAR) AS mid, " +
-        "CAST(e.local_novo_id AS CHAR) AS novo_local, CAST(e.local_anterior_id AS CHAR) AS antigo_local, " +
-        "CAST(e.sequencia AS CHAR) AS seq, e.ordinal, e.operacao_id, e.motivo, " +
-        "CAST(o.origem_id AS CHAR) AS origem, CAST(o.anterior_id AS CHAR) AS anterior, o.revisao, " +
-        "CAST(o.local_id AS CHAR) AS local_id, o.natureza, CAST(o.valor_centavos AS CHAR) AS valor, " +
-        "DATE_FORMAT(o.competencia,'%Y-%m-%d') AS competencia, DATE_FORMAT(o.vencimento,'%Y-%m-%d') AS vencimento, o.descricao, " +
-        "m.tipo AS mtipo, m.direcao, CAST(m.valor_centavos AS CHAR) AS mvalor, m.meio, " +
-        "DATE_FORMAT(m.efetivado_utc,'%Y-%m-%dT%H:%i:%s.%fZ') AS efetivado_utc, m.data_local, m.fuso, CAST(m.original_id AS CHAR) AS original " +
-        "FROM financeiro_eventos e LEFT JOIN financeiro_obrigacoes o ON o.clinica_id=e.clinica_id AND o.id=e.obrigacao_id " +
-        "LEFT JOIN financeiro_movimentos m ON m.clinica_id=e.clinica_id AND m.id=e.movimento_id " +
-        "WHERE e.clinica_id=? AND e.sequencia<=? ORDER BY e.sequencia,e.ordinal LIMIT 10001", [clinic, cut]);
-    if (events.length > 10000) V.fail(503, 'LIMITE_PROJECAO');
-    const obligations = new Map(), movements = new Map();
-    for (const e of events) {
+// O cursor composto nunca divide o corte de uma transação. Cada consulta mantém
+// no máximo uma página de linhas. A chave primária de eventos sustenta a ordenação.
+const EVENT_BATCH = 500;
+async function* eventPages(c, clinic, cut, { ids = null, after = ['0', 0], movementsOnly = false } = {}) {
+    if (ids && !ids.length) return;
+    let [seq, ordinal] = after;
+    for (;;) {
+        const filter = ids ? ' AND e.obrigacao_id IN (' + ids.map(() => '?').join(',') + ')' : '';
+        const movementFilter = movementsOnly ? " AND e.tipo IN ('baixa','estorno')" : '';
+        const [events] = await c.execute(
+            "SELECT e.tipo, CAST(e.obrigacao_id AS CHAR) AS oid, CAST(e.movimento_id AS CHAR) AS mid, " +
+            "CAST(e.local_novo_id AS CHAR) AS novo_local, CAST(e.sequencia AS CHAR) AS seq, e.ordinal, " +
+            "CAST(o.origem_id AS CHAR) AS origem, CAST(o.anterior_id AS CHAR) AS anterior, o.revisao, " +
+            "CAST(o.local_id AS CHAR) AS local_id, o.natureza, CAST(o.valor_centavos AS CHAR) AS valor, " +
+            "DATE_FORMAT(o.competencia,'%Y-%m-%d') AS competencia, DATE_FORMAT(o.vencimento,'%Y-%m-%d') AS vencimento, o.descricao, " +
+            "m.tipo AS mtipo, m.direcao, CAST(m.valor_centavos AS CHAR) AS mvalor, m.meio, " +
+            "DATE_FORMAT(m.efetivado_utc,'%Y-%m-%dT%H:%i:%s.%fZ') AS efetivado_utc, " +
+            "DATE_FORMAT(m.data_local,'%Y-%m-%d') AS data_local, m.fuso, CAST(m.original_id AS CHAR) AS original " +
+            "FROM financeiro_eventos e LEFT JOIN financeiro_obrigacoes o ON o.clinica_id=e.clinica_id AND o.id=e.obrigacao_id " +
+            "LEFT JOIN financeiro_movimentos m ON m.clinica_id=e.clinica_id AND m.id=e.movimento_id " +
+            "WHERE e.clinica_id=? AND e.sequencia<=? AND (e.sequencia>? OR (e.sequencia=? AND e.ordinal>?))" +
+            filter + movementFilter + " ORDER BY e.sequencia,e.ordinal LIMIT " + EVENT_BATCH,
+            [clinic, cut, seq, seq, ordinal, ...(ids || [])]);
+        if (!events.length) return;
+        for (const e of events) yield e;
+        const last = events[events.length - 1];
+        seq = last.seq; ordinal = last.ordinal;
+        if (events.length < EVENT_BATCH) return;
+    }
+}
+function movementView(e) {
+    return { id: e.mid, obrigacao_id: e.oid, tipo: e.tipo, direcao: e.direcao,
+        valor_centavos: e.mvalor, meio: e.meio, efetivado_utc: e.efetivado_utc,
+        data_local: e.data_local, fuso: e.fuso, original_id: e.original, sequencia: e.seq };
+}
+// Apenas as obrigações solicitadas ficam em memória. Para estorno, guarda a baixa
+// original e soma seus estornos sucessivos durante a leitura.
+async function project(c, clinic, cut, ids, originalId = null) {
+    const obligations = new Map();
+    let original = null, refunded = 0n;
+    for await (const e of eventPages(c, clinic, cut, { ids })) {
         if (e.tipo === 'criada') {
             if (!e.oid || obligations.has(e.oid)) V.fail(500, 'LIVRO_INCONSISTENTE');
             obligations.set(e.oid, { id: e.oid, origem_id: e.origem, anterior_id: e.anterior,
@@ -90,17 +114,15 @@ async function project(c, clinic, cut) {
         if (e.tipo === 'cancelada' || e.tipo === 'substituida') o.estado = e.tipo;
         else if (e.tipo === 'retificada_local') o.local_id = e.novo_local;
         else if (e.tipo === 'baixa' || e.tipo === 'estorno') {
-            if (!e.mid || movements.has(e.mid) || e.mtipo !== e.tipo) V.fail(500, 'LIVRO_INCONSISTENTE');
+            if (!e.mid || e.mtipo !== e.tipo) V.fail(500, 'LIVRO_INCONSISTENTE');
             const amount = BigInt(e.mvalor);
             o.pago += e.tipo === 'baixa' ? amount : -amount;
             if (o.pago < 0n || o.pago > BigInt(o.valor_centavos)) V.fail(500, 'LIVRO_INCONSISTENTE');
-            movements.set(e.mid, { id: e.mid, obrigacao_id: e.oid, tipo: e.tipo, direcao: e.direcao,
-                valor_centavos: e.mvalor, meio: e.meio, efetivado_utc: e.efetivado_utc,
-                data_local: e.data_local instanceof Date ? e.data_local.toISOString().slice(0,10) : e.data_local,
-                fuso: e.fuso, original_id: e.original, sequencia: e.seq });
+            if (originalId && e.mid === originalId) original = movementView(e);
+            if (originalId && e.original === originalId) refunded += amount;
         } else V.fail(500, 'EVENTO_NAO_SUPORTADO');
     }
-    return { obligations, movements };
+    return { obligations, original, refunded };
 }
 
 function publicObligation(o) {
@@ -177,7 +199,18 @@ async function execute(pool, auth, type, body, proof, key, signingKey) {
         const [[oldKey]] = await c.execute('SELECT operacao_id, expira_em>UTC_TIMESTAMP(6) AS vigente FROM financeiro_idempotencia WHERE clinica_id=? AND chave=?', [ctx.clinic, key]);
         if (oldKey && Number(oldKey.vigente)) V.fail(409, 'CHAVE_EM_USO');
         const now = new Date(), today = V.localDay(now, ctx.zone);
-        const state = await project(c, ctx.clinic, cut);
+        let state = null;
+        if (type !== 'criar') {
+            let oid = b.id;
+            if (type === 'estornar') {
+                const [[movement]] = await c.execute(
+                    "SELECT CAST(obrigacao_id AS CHAR) AS oid FROM financeiro_movimentos WHERE clinica_id=? AND id=? AND tipo='baixa'",
+                    [ctx.clinic, b.id]);
+                if (!movement) V.fail(404, 'BAIXA_NAO_ENCONTRADA');
+                oid = movement.oid;
+            }
+            state = await project(c, ctx.clinic, cut, [oid], type === 'estornar' ? b.id : null);
+        }
         const seq = await sequence(c, ctx.clinic, true);
         await c.execute('INSERT INTO financeiro_operacoes (clinica_id,id,tipo,hash_canonico,ator_vinculo_id) VALUES (?,?,?,?,?)',
             [ctx.clinic, token.id, type, digest, ctx.actor]);
@@ -214,12 +247,10 @@ async function execute(pool, auth, type, body, proof, key, signingKey) {
                 medium = b.meio;
                 direction = o.natureza === 'receber' ? 'entrada' : 'saida';
             } else {
-                const m = state.movements.get(b.id);
+                const m = state.original;
                 if (!m || m.tipo !== 'baixa') V.fail(404, 'BAIXA_NAO_ENCONTRADA');
                 o = obligation(state, m.obrigacao_id, b.versao);
-                let refunded = 0n;
-                for (const other of state.movements.values()) if (other.original_id === m.id) refunded += BigInt(other.valor_centavos);
-                if (BigInt(b.valor_centavos) > BigInt(m.valor_centavos) - refunded) V.fail(409, 'ESTORNO_EXCEDE_BAIXA');
+                if (BigInt(b.valor_centavos) > BigInt(m.valor_centavos) - state.refunded) V.fail(409, 'ESTORNO_EXCEDE_BAIXA');
                 original = m.id; medium = m.meio; direction = m.direcao === 'entrada' ? 'saida' : 'entrada';
             }
             const eff = V.effective(b.efetivado_em, ctx.zone, now);
@@ -256,27 +287,78 @@ async function prepare(pool, auth, type, key) {
     if (!TYPES.includes(type)) V.fail(400, 'OPERACAO_INVALIDA');
     return transaction(pool, auth, (c, ctx) => V.prepareProof(ctx, type, key));
 }
+function resolveCut(requested, current) {
+    const cut = requested ?? current;
+    if (typeof cut !== 'string' || !/^(0|[1-9]\d{0,19})$/.test(cut) || BigInt(cut) > BigInt(current))
+        V.fail(400, 'CORTE_INVALIDO');
+    return cut;
+}
 async function read(pool, auth, options = {}) {
     return transaction(pool, auth, async (c, ctx, current) => {
-        const cut = options.cut ?? current;
-        if (typeof cut !== 'string' || !/^(0|[1-9]\d{0,19})$/.test(cut) || BigInt(cut) > BigInt(current)) V.fail(400, 'CORTE_INVALIDO');
-        const state = await project(c, ctx.clinic, cut);
-        if (options.id) {
-            const o = state.obligations.get(V.id(options.id));
-            if (!o) V.fail(404, 'OBRIGACAO_NAO_ENCONTRADA');
-            return { corte: cut, obrigacao: publicObligation(o) };
-        }
-        const obligations = [...state.obligations.values()].map(publicObligation);
-        const movements = [...state.movements.values()];
-        let entries = 0n, exits = 0n;
-        for (const m of movements) {
-            if (m.direcao === 'entrada') entries += BigInt(m.valor_centavos);
-            else exits += BigInt(m.valor_centavos);
-        }
-        return { corte: cut, fuso: ctx.zone, obrigacoes: obligations, movimentos: movements,
-            caixa: { entradas_centavos: String(entries), saidas_centavos: String(exits), saldo_centavos: String(entries - exits) } };
+        const cut = resolveCut(options.cut, current);
+        const id = V.id(options.id);
+        const state = await project(c, ctx.clinic, cut, [id]);
+        const o = state.obligations.get(id);
+        if (!o) V.fail(404, 'OBRIGACAO_NAO_ENCONTRADA');
+        return { corte: cut, obrigacao: publicObligation(o) };
     });
 }
+// A paginação usa IDs imutáveis. O corte retornado deve acompanhar as páginas.
+async function listObligations(pool, auth, options) {
+    return transaction(pool, auth, async (c, ctx, current) => {
+        const cut = resolveCut(options.cut, current);
+        const limit = options.limit;
+        let after = options.after || '0';
+        const result = [];
+        for (;;) {
+            const [rows] = await c.execute(
+                "SELECT CAST(o.id AS CHAR) AS id FROM financeiro_obrigacoes o WHERE o.clinica_id=? AND o.id>? " +
+                "AND EXISTS (SELECT 1 FROM financeiro_eventos e WHERE e.clinica_id=o.clinica_id " +
+                "AND e.obrigacao_id=o.id AND e.tipo='criada' AND e.sequencia<=?) ORDER BY o.id LIMIT 200",
+                [ctx.clinic, after, cut]);
+            if (!rows.length) break;
+            const state = await project(c, ctx.clinic, cut, rows.map(r => r.id));
+            for (const row of rows) {
+                const o = state.obligations.get(row.id);
+                if (!o) V.fail(500, 'LIVRO_INCONSISTENTE');
+                const view = publicObligation(o);
+                if ((!options.natureza || view.natureza === options.natureza)
+                    && (!options.estado || view.estado === options.estado)) result.push(view);
+                if (result.length > limit) return { corte: cut, fuso: ctx.zone,
+                    obrigacoes: result.slice(0, limit), proximo_apos: result[limit - 1].id };
+            }
+            after = rows[rows.length - 1].id;
+            if (rows.length < 200) break;
+        }
+        return { corte: cut, fuso: ctx.zone, obrigacoes: result, proximo_apos: null };
+    });
+}
+async function ledger(pool, auth, options = {}) {
+    return transaction(pool, auth, async (c, ctx, current) => {
+        const cut = resolveCut(options.cut, current);
+        let entries = 0n, exits = 0n;
+        const movements = [];
+        const after = options.after || ['0', 0];
+        for await (const e of eventPages(c, ctx.clinic, cut, { after, movementsOnly: true })) {
+            if (!e.mid || e.mtipo !== e.tipo || !e.mvalor) V.fail(500, 'LIVRO_INCONSISTENTE');
+            if (options.cash) {
+                if (e.direcao === 'entrada') entries += BigInt(e.mvalor);
+                else if (e.direcao === 'saida') exits += BigInt(e.mvalor);
+                else V.fail(500, 'LIVRO_INCONSISTENTE');
+            } else {
+                if (movements.length === options.limit) {
+                    const last = movements[movements.length - 1];
+                    return { corte: cut, movimentos: movements.map(x => x.view), proximo_apos: last.cursor };
+                }
+                movements.push({ view: movementView(e), cursor: e.seq + ':' + e.ordinal });
+            }
+        }
+        if (options.cash) return { corte: cut, fuso: ctx.zone, caixa: {
+            entradas_centavos: String(entries), saidas_centavos: String(exits), saldo_centavos: String(entries - exits) } };
+        return { corte: cut, movimentos: movements.map(x => x.view), proximo_apos: null };
+    });
+}
+
 async function operation(pool, auth, operationId) {
     return transaction(pool, auth, async (c, ctx) => {
         if (typeof operationId !== 'string' || !/^[0-9a-f-]{36}$/.test(operationId)) V.fail(400, 'ID_INVALIDO');
@@ -285,4 +367,4 @@ async function operation(pool, auth, operationId) {
         return operationResult(c, ctx.clinic, operationId, true);
     });
 }
-module.exports = { prepare, execute, read, operation, TYPES };
+module.exports = { prepare, execute, read, listObligations, ledger, operation, TYPES };

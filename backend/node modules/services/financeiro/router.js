@@ -46,35 +46,37 @@ function createFinanceRouter(pool) {
     router.post('/obrigacoes/:id/cancelamento', command('cancelar', 'id'));
     router.post('/obrigacoes/:id/substituicoes', command('substituir', 'id'));
     router.post('/obrigacoes/:id/retificacoes', command('retificar', 'id'));
-    router.get('/obrigacoes', wrap(async req => {
+    function limitOf(value) {
+        if (value == null) return 100;
+        if (typeof value !== 'string' || !/^[1-9][0-9]{0,2}$/.test(value) || Number(value) > 200)
+            V.fail(400, 'LIMITE_INVALIDO');
+        return Number(value);
+    }
+    router.get('/obrigacoes', wrap(req => {
         V.fields(req.query, ['corte','natureza','estado','apos','limite']);
-        const result = await service.read(pool, auth(req), { cut: req.query.corte });
         if (req.query.natureza && !['receber','pagar'].includes(req.query.natureza)) V.fail(400, 'NATUREZA_INVALIDA');
         if (req.query.estado && !['aberta','parcial','quitada','cancelada','substituida'].includes(req.query.estado)) V.fail(400, 'ESTADO_INVALIDO');
-        const after = req.query.apos == null ? 0n : BigInt(V.id(req.query.apos));
-        const limit = req.query.limite == null ? 100 : Number(req.query.limite);
-        if (!Number.isInteger(limit) || limit < 1 || limit > 200) V.fail(400, 'LIMITE_INVALIDO');
-        const filtered = result.obrigacoes.filter(o =>
-            BigInt(o.id) > after && (!req.query.natureza || o.natureza === req.query.natureza)
-            && (!req.query.estado || o.estado === req.query.estado))
-            .sort((a,b) => BigInt(a.id) < BigInt(b.id) ? -1 : 1);
-        const page = filtered.slice(0, limit);
-        return { corte: result.corte, fuso: result.fuso, obrigacoes: page,
-            proximo_apos: filtered.length > limit ? page[page.length - 1].id : null };
+        return service.listObligations(pool, auth(req), { cut: req.query.corte,
+            after: req.query.apos == null ? '0' : V.id(req.query.apos), limit: limitOf(req.query.limite),
+            natureza: req.query.natureza, estado: req.query.estado });
     }));
     router.get('/obrigacoes/:id', wrap(req => {
         V.fields(req.query, ['corte']);
         return service.read(pool, auth(req), { cut: req.query.corte, id: req.params.id });
     }));
-    router.get('/movimentos', wrap(async req => {
-        V.fields(req.query, ['corte']);
-        const r = await service.read(pool, auth(req), { cut: req.query.corte });
-        return { corte: r.corte, movimentos: r.movimentos };
+    router.get('/movimentos', wrap(req => {
+        V.fields(req.query, ['corte','apos','limite']);
+        let after = ['0', 0];
+        if (req.query.apos != null) {
+            const m = typeof req.query.apos === 'string' && /^(0|[1-9][0-9]{0,19}):([1-9][0-9]{0,8})$/.exec(req.query.apos);
+            if (!m) V.fail(400, 'CURSOR_INVALIDO');
+            after = [m[1], Number(m[2])];
+        }
+        return service.ledger(pool, auth(req), { cut: req.query.corte, after, limit: limitOf(req.query.limite) });
     }));
-    router.get('/caixa', wrap(async req => {
+    router.get('/caixa', wrap(req => {
         V.fields(req.query, ['corte']);
-        const r = await service.read(pool, auth(req), { cut: req.query.corte });
-        return { corte: r.corte, fuso: r.fuso, caixa: r.caixa };
+        return service.ledger(pool, auth(req), { cut: req.query.corte, cash: true });
     }));
     return router;
 }

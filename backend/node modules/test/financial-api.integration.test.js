@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { randomBytes } = require('node:crypto');
 
-test('API financeira em MySQL 8 descartável', { skip: process.env.FINANCE_API_TEST !== '1', timeout: 120000 }, async () => {
+test('API financeira em MySQL 8 descartável', { skip: process.env.FINANCE_API_TEST !== '1', timeout: 300000 }, async () => {
     assert.equal(process.env.TEST_DB_HOST, '127.0.0.1');
     assert.equal(process.env.TEST_DB_DATABASE, 'vitalis_finance_b2_test');
     assert.equal(Number(process.env.TEST_DB_PORT || 3306), 3306);
@@ -132,6 +132,7 @@ test('API financeira em MySQL 8 descartável', { skip: process.env.FINANCE_API_T
         finally { await c.query('DROP TRIGGER fin_test_audit_fail'); }
         assert.equal((await request(a, 'GET', '/operacoes/' + rollbackProof.id)).status, 404);
         assert.equal((await run(a, 'criar', expense, rollbackProof)).status, 200);
+        await require('../support/financial-scale-integration').scale({ c, tenant: b, request, run, day: today });
         // O escritor de suspensão bloqueia a mesma identidade e invalida a sessão.
         const blocker = await mysql.createConnection({ host: process.env.DB_HOST, user: process.env.DB_USER,
             password: process.env.DB_PASSWORD, database: process.env.DB_DATABASE });
@@ -151,7 +152,30 @@ test('API financeira em MySQL 8 descartável', { skip: process.env.FINANCE_API_T
             assert.equal((await c.execute('SELECT id FROM financeiro_operacoes WHERE clinica_id=? AND id=?', [a.clinic, suspendedProof.id]))[0].length, 0);
         } finally { await blocker.rollback().catch(() => {}); await blocker.end(); }
         assert.ok([401, 403].includes((await request(a, 'GET', '/caixa')).status));
-        assert.equal((await request(b, 'GET', '/caixa')).body.caixa.saldo_centavos, '0');
+        assert.equal((await request(b, 'GET', '/caixa')).body.caixa.saldo_centavos, '-2000');
+        const sessionFixture = await fixture('103');
+        const bcrypt = require('bcryptjs');
+        await c.execute('UPDATE usuarios SET senha_hash=?,auth_versao=3 WHERE id=?',
+            [await bcrypt.hash('senha-sintetica-123', 10), sessionFixture.user]);
+        const api = 'http://127.0.0.1:' + server.address().port + '/api';
+        async function authCall(route, body, token) {
+            const response = await fetch(api + route, { method: 'POST', headers: {
+                'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {})
+            }, body: JSON.stringify(body) });
+            return { status: response.status, body: await response.json() };
+        }
+        const login = await authCall('/auth/login', { email: '103@example.test', senha: 'senha-sintetica-123' });
+        assert.equal(login.status, 200);
+        const selected = await authCall('/auth/select-clinic', { clinica_id: sessionFixture.clinic }, login.body.token);
+        assert.equal(selected.status, 200, JSON.stringify(selected.body));
+        const decoded = require('jsonwebtoken').decode(selected.body.token);
+        assert.equal(decoded.auth_version, 3);
+        const finance = await fetch(api + '/financeiro/v1/caixa', { headers: { Authorization: 'Bearer ' + selected.body.token } });
+        assert.equal(finance.status, 200);
+        await c.execute('UPDATE usuarios SET auth_versao=auth_versao+1 WHERE id=?', [sessionFixture.user]);
+        assert.equal((await authCall('/auth/select-clinic', { clinica_id: sessionFixture.clinic }, login.body.token)).status, 401);
+        const revoked = await fetch(api + '/financeiro/v1/caixa', { headers: { Authorization: 'Bearer ' + selected.body.token } });
+        assert.equal(revoked.status, 401);
     } finally {
         if (server) await new Promise(resolve => server.close(resolve));
         if (pool) await pool.end();
