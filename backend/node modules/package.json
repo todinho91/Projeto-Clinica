@@ -35,6 +35,6 @@
     "express": "^5.1.0",
     "jsonwebtoken": "^9.0.2",
     "multer": "^2.5.0",
-    "mysql2": "^3.24.6"
+    "mysql2": "3.25.0"
   }
 }

@@ -87,6 +87,10 @@ router.post(
 );
 
 router.use(tenantContext);
+// A rota financeira só existe no processo de teste sintético explicitamente habilitado.
+if (require('../services/financeiro/router').syntheticEnabled()) {
+    router.use('/financeiro/v1', require('../services/financeiro/router').createFinanceRouter(require('../config/database')));
+}
 router.get('/profissionais/capacidades', consultorioController.getCapabilities);
 router.use('/prontuarios', prontuarioController.recordRoleDenial);
 

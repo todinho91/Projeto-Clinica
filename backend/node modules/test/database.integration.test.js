@@ -58,8 +58,8 @@ test('MySQL 8 aplica migrations, repete seed e bloqueia referência entre clíni
         await resetTestSchema(connection);
         const firstMigration = await runMigrations({ connection, migrationsDir, logger: { info() {} } });
         const secondMigration = await runMigrations({ connection, migrationsDir, logger: { info() {} } });
-        assert.equal(firstMigration.applied.length, 20);
-        assert.equal(secondMigration.skipped.length, 20);
+        assert.equal(firstMigration.applied.length, 21);
+        assert.equal(secondMigration.skipped.length, 21);
 
         const password = readSeedPassword();
         const rounds = readBcryptRounds();
