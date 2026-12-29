@@ -62,12 +62,13 @@ async function insert(c, sql, params) {
 // O cursor composto nunca divide o corte de uma transação. Cada consulta mantém
 // no máximo uma página de linhas. A chave primária de eventos sustenta a ordenação.
 const EVENT_BATCH = 500;
-async function* eventPages(c, clinic, cut, { ids = null, after = ['0', 0], movementsOnly = false } = {}) {
+async function* eventPages(c, clinic, cut, { ids = null, after = ['0', 0], movementsOnly = false, period = null } = {}) {
     if (ids && !ids.length) return;
     let [seq, ordinal] = after;
     for (;;) {
         const filter = ids ? ' AND e.obrigacao_id IN (' + ids.map(() => '?').join(',') + ')' : '';
         const movementFilter = movementsOnly ? " AND e.tipo IN ('baixa','estorno')" : '';
+        const periodFilter = period ? ' AND m.data_local BETWEEN ? AND ?' : '';
         const [events] = await c.execute(
             "SELECT e.tipo, CAST(e.obrigacao_id AS CHAR) AS oid, CAST(e.movimento_id AS CHAR) AS mid, " +
             "CAST(e.local_novo_id AS CHAR) AS novo_local, CAST(e.sequencia AS CHAR) AS seq, e.ordinal, " +
@@ -76,12 +77,15 @@ async function* eventPages(c, clinic, cut, { ids = null, after = ['0', 0], movem
             "DATE_FORMAT(o.competencia,'%Y-%m-%d') AS competencia, DATE_FORMAT(o.vencimento,'%Y-%m-%d') AS vencimento, o.descricao, " +
             "m.tipo AS mtipo, m.direcao, CAST(m.valor_centavos AS CHAR) AS mvalor, m.meio, " +
             "DATE_FORMAT(m.efetivado_utc,'%Y-%m-%dT%H:%i:%s.%fZ') AS efetivado_utc, " +
-            "DATE_FORMAT(m.data_local,'%Y-%m-%d') AS data_local, m.fuso, CAST(m.original_id AS CHAR) AS original " +
+            "DATE_FORMAT(m.data_local,'%Y-%m-%d') AS data_local, m.fuso, CAST(m.original_id AS CHAR) AS original, " +
+            "CASE WHEN m.meio='cartao' THEN (SELECT JSON_UNQUOTE(JSON_EXTRACT(a.metadados,'$.modalidade_cartao')) " +
+            "FROM auditoria a WHERE a.clinica_id=e.clinica_id AND a.request_id=CONCAT('fin:',COALESCE(orig.operacao_id,m.operacao_id)) LIMIT 1) END AS modalidade_cartao " +
             "FROM financeiro_eventos e LEFT JOIN financeiro_obrigacoes o ON o.clinica_id=e.clinica_id AND o.id=e.obrigacao_id " +
             "LEFT JOIN financeiro_movimentos m ON m.clinica_id=e.clinica_id AND m.id=e.movimento_id " +
+            "LEFT JOIN financeiro_movimentos orig ON orig.clinica_id=m.clinica_id AND orig.id=m.original_id " +
             "WHERE e.clinica_id=? AND e.sequencia<=? AND (e.sequencia>? OR (e.sequencia=? AND e.ordinal>?))" +
-            filter + movementFilter + " ORDER BY e.sequencia,e.ordinal LIMIT " + EVENT_BATCH,
-            [clinic, cut, seq, seq, ordinal, ...(ids || [])]);
+            filter + movementFilter + periodFilter + " ORDER BY e.sequencia,e.ordinal LIMIT " + EVENT_BATCH,
+            [clinic, cut, seq, seq, ordinal, ...(ids || []), ...(period || [])]);
         if (!events.length) return;
         for (const e of events) yield e;
         const last = events[events.length - 1];
@@ -92,7 +96,8 @@ async function* eventPages(c, clinic, cut, { ids = null, after = ['0', 0], movem
 function movementView(e) {
     return { id: e.mid, obrigacao_id: e.oid, tipo: e.tipo, direcao: e.direcao,
         valor_centavos: e.mvalor, meio: e.meio, efetivado_utc: e.efetivado_utc,
-        data_local: e.data_local, fuso: e.fuso, original_id: e.original, sequencia: e.seq };
+        data_local: e.data_local, fuso: e.fuso, original_id: e.original, sequencia: e.seq,
+        modalidade_cartao: e.modalidade_cartao || null };
 }
 // Apenas as obrigações solicitadas ficam em memória. Para estorno, guarda a baixa
 // original e soma seus estornos sucessivos durante a leitura.
@@ -159,7 +164,7 @@ const TYPES = ['criar','baixar','estornar','cancelar','substituir','retificar'];
 function normalize(type, body) {
     if (!TYPES.includes(type)) V.fail(400, 'OPERACAO_INVALIDA');
     if (type === 'criar') return normalizeCreate(body);
-    const allowed = { baixar: ['id','versao','valor_centavos','meio','efetivado_em'],
+    const allowed = { baixar: ['id','versao','valor_centavos','meio','efetivado_em','modalidade_cartao'],
         estornar: ['id','versao','valor_centavos','efetivado_em','confirmacao','motivo'],
         cancelar: ['id','versao','motivo'], substituir: ['id','versao','motivo','substituta'],
         retificar: ['id','versao','motivo','local_id'] };
@@ -171,6 +176,8 @@ function normalize(type, body) {
         if (typeof body.efetivado_em !== 'string') V.fail(400, 'EFETIVACAO_INVALIDA');
     }
     if (type === 'baixar' && !['pix','cartao','dinheiro','outro'].includes(body.meio)) V.fail(400, 'MEIO_INVALIDO');
+    if (type === 'baixar' && Object.hasOwn(body, 'modalidade_cartao')
+        && (body.meio !== 'cartao' || !['credito','debito'].includes(body.modalidade_cartao))) V.fail(400, 'MODALIDADE_INVALIDA');
     if (type === 'estornar' && body.confirmacao !== true) V.fail(422, 'DEVOLUCAO_NAO_CONFIRMADA');
     if (type === 'retificar') {
         if (!Object.hasOwn(body, 'local_id')) V.fail(400, 'LOCAL_INVALIDO');
@@ -274,7 +281,7 @@ async function execute(pool, auth, type, body, proof, key, signingKey) {
             }
         }
         await c.execute("INSERT INTO auditoria (clinica_id,usuario_id,acao,entidade_tipo,request_id,metadados) VALUES (?,?,'financeiro_operacao','financeiro',?,?)",
-            [ctx.clinic, ctx.user, 'fin:' + token.id, JSON.stringify({ operacao_id: token.id, tipo: type, sequencia: seq })]);
+            [ctx.clinic, ctx.user, 'fin:' + token.id, JSON.stringify({ operacao_id: token.id, tipo: type, sequencia: seq, ...(type === 'baixar' && b.modalidade_cartao ? { modalidade_cartao: b.modalidade_cartao } : {}) })]);
         return operationResult(c, ctx.clinic, token.id, false);
     });
 }
@@ -339,7 +346,7 @@ async function ledger(pool, auth, options = {}) {
         let entries = 0n, exits = 0n;
         const movements = [];
         const after = options.after || ['0', 0];
-        for await (const e of eventPages(c, ctx.clinic, cut, { after, movementsOnly: true })) {
+        for await (const e of eventPages(c, ctx.clinic, cut, { after, movementsOnly: true, period: options.period || null })) {
             if (!e.mid || e.mtipo !== e.tipo || !e.mvalor) V.fail(500, 'LIVRO_INCONSISTENTE');
             if (options.cash) {
                 if (e.direcao === 'entrada') entries += BigInt(e.mvalor);
@@ -367,4 +374,80 @@ async function operation(pool, auth, operationId) {
         return operationResult(c, ctx.clinic, operationId, true);
     });
 }
-module.exports = { prepare, execute, read, listObligations, ledger, operation, TYPES, eventPages };
+// Consultas auxiliares mínimas, sempre limitadas ao titular e ao consultório.
+async function workspace(pool, auth, options = {}) {
+    return transaction(pool, auth, async (c, ctx, cut) => {
+        if (options.kind === 'capacidade') return { autorizado: true, fuso: ctx.zone, ambiente: 'sintetico', corte: cut };
+        if (options.kind === 'locais') {
+            const [rows] = await c.execute("SELECT CAST(id AS CHAR) id,nome FROM consultorio_locais WHERE clinica_id=? AND status='ativo' ORDER BY id", [ctx.clinic]);
+            return { locais: rows };
+        }
+        if (options.kind === 'consultas') {
+            const after = options.after || '0';
+            const [rows] = await c.execute(
+                "SELECT CAST(c.id AS CHAR) id,DATE_FORMAT(c.inicio_em,'%Y-%m-%d %H:%i') inicio_utc " +
+                "FROM consultas c JOIN profissionais p ON p.clinica_id=c.clinica_id AND p.id=c.profissional_id " +
+                "WHERE c.clinica_id=? AND p.usuario_id=? AND c.id>? ORDER BY c.id LIMIT 101",
+                [ctx.clinic,ctx.user,after]);
+            return { consultas: rows.slice(0,100), proximo_apos: rows.length > 100 ? rows[99].id : null };
+        }
+        V.fail(400, 'CONSULTA_INVALIDA');
+    });
+}
+async function summary(pool, auth, { inicio, fim, cut }) {
+    V.date(inicio); V.date(fim);
+    if (fim < inicio) V.fail(400, 'PERIODO_INVALIDO');
+    return transaction(pool, auth, async (c, ctx, current) => {
+        const corte = resolveCut(cut, current), today = V.localDay(new Date(), ctx.zone);
+        const totals = { receitas_previstas: 0n, despesas_previstas: 0n, a_receber: 0n, a_pagar: 0n, vencidas: 0n,
+            receitas_recebidas: 0n, despesas_pagas: 0n, entradas: 0n, saidas: 0n };
+        let after = '0';
+        for (;;) {
+            const [rows] = await c.execute(
+                "SELECT CAST(id AS CHAR) id FROM financeiro_obrigacoes WHERE clinica_id=? AND id>? AND competencia BETWEEN ? AND ? ORDER BY id LIMIT 200",
+                [ctx.clinic,after,inicio,fim]);
+            if (!rows.length) break;
+            const state = await project(c, ctx.clinic, corte, rows.map(r => r.id));
+            for (const r of rows) {
+                const o = state.obligations.get(r.id);
+                if (!o || o.estado !== 'aberta') continue;
+                const amount = BigInt(o.valor_centavos), open = amount - o.pago;
+                totals[o.natureza === 'receber' ? 'receitas_previstas' : 'despesas_previstas'] += amount;
+                totals[o.natureza === 'receber' ? 'a_receber' : 'a_pagar'] += open;
+                if (o.vencimento && o.vencimento < today) totals.vencidas += open;
+            }
+            after = rows[rows.length-1].id;
+            if (rows.length < 200) break;
+        }
+        const meios = {};
+        let cash = 0n;
+        for await (const e of eventPages(c, ctx.clinic, corte, { movementsOnly: true })) {
+            const amount = BigInt(e.mvalor);
+            cash += e.direcao === 'entrada' ? amount : -amount;
+            if (e.data_local < inicio || e.data_local > fim) continue;
+            if (e.direcao === 'entrada') totals.entradas += amount;
+            else totals.saidas += amount;
+            if (e.natureza === 'receber') totals.receitas_recebidas += e.tipo === 'baixa' ? amount : -amount;
+            else totals.despesas_pagas += e.tipo === 'baixa' ? amount : -amount;
+            const method = e.modalidade_cartao ? 'cartao_' + e.modalidade_cartao : e.meio;
+            if (e.natureza === 'receber') meios[method] = (meios[method] || 0n) + (e.tipo === 'baixa' ? amount : -amount);
+        }
+        const strings = obj => Object.fromEntries(Object.entries(obj).map(([k,v]) => [k,String(v)]));
+        return { corte, fuso: ctx.zone, competencia_e_caixa: strings(totals),
+            saldo_periodo: String(totals.entradas - totals.saidas), saldo_caixa: String(cash), receitas_por_meio: strings(meios) };
+    });
+}
+async function history(pool, auth, { id, cut, after = ['0',0], limit = 100 }) {
+    return transaction(pool, auth, async (c, ctx, current) => {
+        const corte = resolveCut(cut, current), oid = V.id(id);
+        const rows = [];
+        for await (const e of eventPages(c, ctx.clinic, corte, { ids: [oid], after })) {
+            if (rows.length === limit) return { corte, eventos: rows, proximo_apos: rows.at(-1).cursor };
+            rows.push({ tipo: e.tipo, sequencia: e.seq, ordinal: e.ordinal, cursor: e.seq + ':' + e.ordinal,
+                movimento: e.mid ? movementView(e) : null });
+        }
+        if (!rows.length && !(await project(c, ctx.clinic, corte, [oid])).obligations.has(oid)) V.fail(404, 'OBRIGACAO_NAO_ENCONTRADA');
+        return { corte, eventos: rows, proximo_apos: null };
+    });
+}
+module.exports = { prepare, execute, read, listObligations, ledger, operation, workspace, summary, history, TYPES, eventPages };

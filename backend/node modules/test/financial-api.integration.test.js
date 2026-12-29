@@ -153,6 +153,34 @@ test('API financeira em MySQL 8 descartável', { skip: process.env.FINANCE_API_T
         } finally { await blocker.rollback().catch(() => {}); await blocker.end(); }
         assert.ok([401, 403].includes((await request(a, 'GET', '/caixa')).status));
         assert.equal((await request(b, 'GET', '/caixa')).body.caixa.saldo_centavos, '-2000');
+        // B3: modalidade é auditada atomicamente e herdada pelo estorno.
+        const cards = await fixture('104');
+        const createdCard = await run(cards, 'criar', expense);
+        const cardId = createdCard.body.eventos[0].obrigacao_id;
+        const cardBody = { id: cardId, versao: 1, valor_centavos: '2000', meio: 'cartao',
+            modalidade_cartao: 'credito', efetivado_em: effective() };
+        assert.equal((await run(cards, 'baixar', { ...cardBody, meio: 'pix' })).status, 400);
+        const cardPayment = await run(cards, 'baixar', cardBody);
+        assert.equal(cardPayment.status, 200, JSON.stringify(cardPayment.body));
+        const cardMove = cardPayment.body.eventos[0].movimento_id;
+        assert.equal((await run(cards, 'estornar', { id: cardMove, versao: 2, valor_centavos: '500',
+            efetivado_em: effective(), confirmacao: true, motivo: 'Devolução sintética' })).status, 200);
+        const cardLedger = await request(cards, 'GET', '/movimentos');
+        assert.deepEqual(cardLedger.body.movimentos.map(m => m.modalidade_cartao), ['credito','credito']);
+        const summary = await request(cards, 'GET', '/resumo?inicio=' + today + '&fim=' + today);
+        assert.equal(summary.body.competencia_e_caixa.despesas_pagas, '1500');
+        assert.equal(summary.body.competencia_e_caixa.a_pagar, '3500');
+        assert.ok([401,403].includes((await request(a, 'GET', '/capacidade')).status));
+        assert.equal((await request(secretary, 'GET', '/capacidade')).status, 403);
+        assert.equal((await request(b, 'GET', '/obrigacoes/' + cardId + '/historico')).status, 404);
+        const hist = await request(cards, 'GET', '/obrigacoes/' + cardId + '/historico?limite=2');
+        assert.equal(hist.body.eventos.length, 2);
+        assert.ok(hist.body.proximo_apos);
+        const hist2 = await request(cards, 'GET', '/obrigacoes/' + cardId + '/historico?limite=2&corte=' + hist.body.corte + '&apos=' + encodeURIComponent(hist.body.proximo_apos));
+        assert.equal(hist2.body.eventos.length, 1);
+        assert.equal((await request(cards, 'GET', '/locais')).status, 200);
+        assert.equal((await request(cards, 'GET', '/consultas')).status, 200);
+        assert.equal((await request(cards, 'GET', '/resumo?inicio=2026-02-30&fim=2026-03-01')).status, 400);
         const sessionFixture = await fixture('103');
         const bcrypt = require('bcryptjs');
         await c.execute('UPDATE usuarios SET senha_hash=?,auth_versao=3 WHERE id=?',

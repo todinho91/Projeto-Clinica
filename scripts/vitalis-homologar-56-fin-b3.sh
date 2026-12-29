@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+sha=${1:-}
+[[ $sha =~ ^[0-9a-f]{40}$ ]] || { echo 'Informe o SHA completo da PR.' >&2; exit 1; }
+repo=$(git rev-parse --show-toplevel)
+[[ $(git -C "$repo" rev-parse HEAD) == "$sha" ]] || { echo 'SHA divergente.' >&2; exit 1; }
+for cmd in mysql node npm python3 ss curl; do command -v "$cmd" >/dev/null; done
+node -e 'if (+process.versions.node.split(".")[0]!==22)process.exit(1)' || { echo 'Use Node 22.' >&2; exit 1; }
+for port in 3000 5500; do
+    if ss -H -ltn "sport = :$port" | grep -q .; then echo "Porta $port ocupada." >&2; exit 1; fi
+done
+read -r -p 'Usuário MySQL 8 local para banco descartável: ' dbuser
+read -r -s -p 'Senha MySQL local: ' dbpass; echo
+read -r -p 'Porta MySQL [3306]: ' dbport
+dbport=${dbport:-3306}
+[[ $dbport =~ ^[0-9]+$ ]] || exit 1
+export MYSQL_PWD=$dbpass
+mysql_local() { mysql --protocol=TCP -h 127.0.0.1 -P "$dbport" -u "$dbuser" --batch --skip-column-names "$@"; }
+[[ $(mysql_local -e 'SELECT VERSION()') == 8.* ]] || { echo 'Exige MySQL 8.' >&2; exit 1; }
+db=vitalis_finance_b2_test
+created=0
+api= web=
+cleanup() {
+    [[ -z $api ]] || kill "$api" 2>/dev/null || true
+    [[ -z $web ]] || kill "$web" 2>/dev/null || true
+    if [[ $created == 1 ]]; then
+        echo "Removendo somente o banco descartável criado por este processo: $db"
+        mysql_local -e "DROP DATABASE \`$db\`" || echo "Remova manualmente o banco descartável $db." >&2
+    fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+# Sem IF NOT EXISTS. Nunca reutiliza nem migra um banco existente.
+mysql_local -e "CREATE DATABASE \`$db\` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci"
+created=1
+unset MYSQL_PWD
+export DB_HOST=127.0.0.1 DB_PORT=$dbport DB_USER=$dbuser DB_PASSWORD=$dbpass DB_DATABASE=$db
+export NODE_ENV=test FINANCE_SYNTHETIC_API=1 PORT=3000 HOST=127.0.0.1
+export JWT_SECRET="$(node -p 'require("node:crypto").randomBytes(48).toString("hex")')"
+export FINANCE_OPERATION_KEY="$(node -p 'require("node:crypto").randomBytes(48).toString("hex")')"
+export PATIENT_CPF_ENCRYPTION_KEY="$(node -p 'require("node:crypto").randomBytes(32).toString("base64")')"
+export PATIENT_CPF_INDEX_KEY="$(node -p 'require("node:crypto").randomBytes(32).toString("base64")')"
+export PATIENT_CPF_KEY_ID=synthetic-b3 MAIL_PROVIDER=disabled
+export APP_PUBLIC_ORIGIN=http://127.0.0.1:5500 CORS_ORIGINS=http://127.0.0.1:5500
+export VITALIS_FIXTURE_PASSWORD="$(node -p 'require("node:crypto").randomBytes(18).toString("hex")')"
+work=$(mktemp -d "${TMPDIR:-/tmp}/vitalis-fin-b3.XXXXXXXX")
+cd "$repo/backend/node modules"
+npm ci >"$work/npm.log" 2>&1
+npm run db:migrate >"$work/migrations.log" 2>&1
+node <<'NODE'
+const pool=require('./config/database'), bcrypt=require('bcryptjs');
+(async()=>{
+ const [[db]]=await pool.query('SELECT DATABASE() db');
+ if(db.db!=='vitalis_finance_b2_test')throw Error('Banco inesperado');
+ const hash=await bcrypt.hash(process.env.VITALIS_FIXTURE_PASSWORD,10);
+ const [c]=await pool.execute("INSERT INTO clinicas (nome,slug,timezone) VALUES ('Consultório sintético','finance-b3','America/Sao_Paulo')");
+ const [u]=await pool.execute("INSERT INTO usuarios (nome,email,senha_hash) VALUES ('Titular sintético','titular.b3@example.test',?)",[hash]);
+ await pool.execute("INSERT INTO clinica_usuarios (clinica_id,usuario_id,papel) VALUES (?,?,'profissional')",[c.insertId,u.insertId]);
+ await pool.execute("INSERT INTO identidades_profissionais (usuario_id,tipo_profissional,conselho_tipo,conselho_numero,conselho_uf,status_verificacao) VALUES (?,'Medicina','CRM','999991','PR','verificada')",[u.insertId]);
+ await pool.execute("INSERT INTO profissionais (clinica_id,usuario_id,nome_exibicao) VALUES (?,?,'Titular sintético')",[c.insertId,u.insertId]);
+ await pool.execute("INSERT INTO consultorios_profissionais (clinica_id,titular_usuario_id) VALUES (?,?)",[c.insertId,u.insertId]);
+ await pool.execute("INSERT INTO consultorio_locais (clinica_id,nome,endereco_linha,cidade,uf) VALUES (?,'Sala sintética','Rua sintética','Cidade','PR')",[c.insertId]);
+ const [s]=await pool.execute("INSERT INTO usuarios (nome,email,senha_hash) VALUES ('Secretária sintética','secretaria.b3@example.test',?)",[hash]);
+ await pool.execute("INSERT INTO clinica_usuarios (clinica_id,usuario_id,papel) VALUES (?,?,'secretaria')",[c.insertId,s.insertId]);
+})().catch(()=>{console.error('Falha na fixture.');process.exitCode=1;}).finally(()=>pool.end());
+NODE
+printf 'Titular: titular.b3@example.test\nSecretária: secretaria.b3@example.test\nSenha sintética: %s\n' "$VITALIS_FIXTURE_PASSWORD" >"$work/acesso.txt"
+unset VITALIS_FIXTURE_PASSWORD
+node server.js >"$work/api.log" 2>&1 & api=$!
+for i in {1..40}; do
+    kill -0 "$api" 2>/dev/null || { echo 'API falhou.' >&2; exit 1; }
+    if curl -s -o /dev/null http://127.0.0.1:3000/api/auth/login; then break; fi
+    sleep 1
+done
+python3 -m http.server 5500 --bind 127.0.0.1 --directory "$repo" >"$work/web.log" 2>&1 & web=$!
+echo "Abra http://127.0.0.1:5500/login.html"
+echo "Acessos sintéticos em $work/acesso.txt"
+echo "Ctrl+C encerra os servidores e remove o banco criado."
+wait "$api" "$web"

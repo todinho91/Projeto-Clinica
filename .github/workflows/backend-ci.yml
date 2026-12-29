@@ -4,6 +4,11 @@ on:
   pull_request:
     paths:
       - "backend/**"
+      - "financeiro.html"
+      - "consultorio.html"
+      - "js/finance*.js"
+      - "css/financeiro.css"
+      - "tests/financeiro.browser.test.cjs"
       - "js/prontuario-experimental.js"
       - "js/vitalis-client.js"
       - "css/prontuario-experimental.css"
@@ -454,3 +459,29 @@ jobs:
       - run: npm ci
       - name: Run dedicated regression
         run: env "${{ matrix.flag }}=1" node --test "test/${{ matrix.suite }}.integration.test.js"
+
+  financial-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install isolated browser and assets
+        run: |
+          npm install --prefix "$RUNNER_TEMP/vitalis-finance-browser" --no-save --package-lock=false playwright@1.56.1 bootstrap@5.3.3 bootstrap-icons@1.11.3
+          "$RUNNER_TEMP/vitalis-finance-browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Test synthetic financial interface
+        run: |
+          VITALIS_PLAYWRIGHT_MODULE="$RUNNER_TEMP/vitalis-finance-browser/node_modules/playwright" \
+          VITALIS_BROWSER_ASSETS="$RUNNER_TEMP/vitalis-finance-browser/node_modules" \
+          FINANCE_SCREENSHOTS="$GITHUB_WORKSPACE/finance-screenshots" \
+          node --test tests/financeiro.browser.test.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vitalis-financeiro-sintetico
+          path: finance-screenshots/*.png
+          if-no-files-found: warn
+          retention-days: 7
