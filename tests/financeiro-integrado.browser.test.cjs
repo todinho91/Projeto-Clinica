@@ -109,7 +109,9 @@ test('homologação integrada B3 com API e MySQL descartáveis',{
             await click('Reconhecer registro');
             await page.getByRole('dialog').waitFor({state:'hidden'});
             await click('Contas a pagar');
-            assert.equal(await page.locator('article').filter({hasText:'Resposta perdida '+viewport.width}).count(),1);
+            const recovered=page.locator('article').filter({hasText:'Resposta perdida '+viewport.width});
+            await recovered.waitFor();
+            assert.equal(await recovered.count(),1);
             await context.close();
         }
         const context=await browser.newContext(),page=await context.newPage();
