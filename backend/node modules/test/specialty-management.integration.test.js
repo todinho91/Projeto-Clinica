@@ -272,11 +272,11 @@ test('MySQL 8 valida ciclo completo, histórico e isolamento de especialidades',
             'SELECT COUNT(*) AS total FROM especialidades WHERE clinica_id=? AND id=?', [data.clinicA, disposableId]
         );
         assert.equal(Number(deletedCount.total), 0);
-        const [[deleteAudit]] = await connection.execute(
-            "SELECT acao FROM auditoria WHERE clinica_id=? AND entidade_tipo='especialidade' AND entidade_id=?",
+        const [deleteAudit] = await connection.execute(
+            "SELECT acao FROM auditoria WHERE clinica_id=? AND entidade_tipo='especialidade' AND entidade_id=? ORDER BY id",
             [data.clinicA, disposableId]
         );
-        assert.equal(deleteAudit.acao, 'especialidade_excluida');
+        assert.deepEqual(deleteAudit.map(row => row.acao), ['especialidade_criada', 'especialidade_excluida']);
     } finally {
         if (pool) await pool.end();
         await connection.end();

@@ -189,7 +189,7 @@ test('consolidação financeira R2 em MySQL 8 descartável', {
                 hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
                 timeZoneName: 'longOffset'
             }).formatToParts(instant).map(p => [p.type, p.value]));
-            const offset = parts.timeZoneName === 'GMT' ? 'Z' : parts.timeZoneName.replace('GMT', '');
+            const offset = parts.timeZoneName === 'GMT' ? 'Z' : parts.timeZoneName.replace('GMT', '').replace('−', '-');
             return parts.year + '-' + parts.month + '-' + parts.day + 'T' + parts.hour + ':' +
                 parts.minute + ':' + parts.second + offset;
         }
