@@ -39,7 +39,8 @@ test('homologação integrada B3 com API e MySQL descartáveis',{
                 return {status:r.status,body:await r.json()};
             });
             assert.equal(capability.status,200,JSON.stringify(capability));
-            await page.waitForFunction(()=>!document.querySelector('#finance-nav').hidden);
+            await page.locator('#finance-nav').waitFor({state:'attached'});
+            await page.waitForFunction(()=>document.querySelector('#finance-nav')?.hidden===false);
             if(viewport.width<992)await page.getByRole('button',{name:'Abrir menu'}).click();
             await page.getByRole('link',{name:'Financeiro'}).click();
             await page.getByText('Receitas previstas',{exact:false}).waitFor();
