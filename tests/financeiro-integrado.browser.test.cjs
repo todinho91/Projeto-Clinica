@@ -17,6 +17,9 @@ test('homologação integrada B3 com API e MySQL descartáveis',{
         for(const viewport of [{width:1366,height:900},{width:390,height:844}]){
             const context=await browser.newContext({viewport,locale:'pt-BR'});
             const page=await context.newPage();
+            page.on('framenavigated',frame=>{if(frame===page.mainFrame())console.log('Navegação B3',new URL(frame.url()).pathname);});
+            page.on('pageerror',e=>console.log('Erro JS B3',e.message));
+            page.on('response',r=>{if(r.status()>=400)console.log('HTTP B3',r.status(),new URL(r.url()).pathname);});
             const assets=process.env.VITALIS_BROWSER_ASSETS;
             if(assets)await page.route('https://cdn.jsdelivr.net/**',route=>{
                 const u=route.request().url();
@@ -39,7 +42,8 @@ test('homologação integrada B3 com API e MySQL descartáveis',{
                 return {status:r.status,body:await r.json()};
             });
             assert.equal(capability.status,200,JSON.stringify(capability));
-            await page.locator('#finance-nav').waitFor({state:'attached'});
+            try{await page.locator('#finance-nav').waitFor({state:'attached',timeout:10000});}
+            catch(e){console.log('Página B3',page.url(),(await page.locator('body').innerText()).slice(0,500));throw e;}
             await page.waitForFunction(()=>document.querySelector('#finance-nav')?.hidden===false);
             if(viewport.width<992)await page.getByRole('button',{name:'Abrir menu'}).click();
             await page.getByRole('link',{name:'Financeiro'}).click();
