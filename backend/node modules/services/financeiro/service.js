@@ -410,7 +410,7 @@ async function summary(pool, auth, { inicio, fim, cut }) {
         let after = '0';
         for (;;) {
             const [rows] = await c.execute(
-                "SELECT CAST(id AS CHAR) id FROM financeiro_obrigacoes WHERE clinica_id=? AND id>? AND competencia BETWEEN ? AND ? ORDER BY id LIMIT 200",
+                "SELECT CAST(id AS CHAR) id FROM financeiro_obrigacoes o WHERE o.clinica_id=? AND o.id>? AND o.competencia BETWEEN ? AND ? ORDER BY o.id LIMIT 200",
                 [ctx.clinic,after,inicio,fim]);
             if (!rows.length) break;
             const state = await project(c, ctx.clinic, corte, rows.map(r => r.id));

@@ -30,7 +30,7 @@ test('homologação integrada B3 com API e MySQL descartáveis',{
             await page.locator('#login-form button[type=submit]').click();
             await page.waitForURL('**/consultorio.html');
             await page.goto(base+'/select-clinic.html');
-            await page.locator('#clinica-select option').nth(1).waitFor();
+            await page.locator('#clinica-select option').nth(1).waitFor({state:'attached'});
             await page.locator('#clinic-form button[type=submit]').click();
             await page.waitForURL('**/consultorio.html');
             await page.getByRole('link',{name:'Financeiro'}).click();
@@ -43,7 +43,7 @@ test('homologação integrada B3 com API e MySQL descartáveis',{
             await label('Descrição').fill('Receita integrada '+viewport.width);
             await label('Valor em reais').fill('100,00');
             await click('Buscar consultas');
-            await label('Consulta vinculada (opcional)').locator('option').nth(1).waitFor();
+            await label('Consulta vinculada (opcional)').locator('option').nth(1).waitFor({state:'attached'});
             // A consulta já vinculada no desktop não pode ser reutilizada no celular.
             const options=await label('Consulta vinculada (opcional)').locator('option').all();
             if(viewport.width===1366)await label('Consulta vinculada (opcional)').selectOption({index:1});
