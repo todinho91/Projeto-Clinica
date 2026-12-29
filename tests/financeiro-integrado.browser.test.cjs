@@ -30,7 +30,7 @@ test('homologação integrada B3 com API e MySQL descartáveis',{
             await page.locator('#login-form button[type=submit]').click();
             await page.waitForURL('**/consultorio.html');
             await page.goto(base+'/select-clinic.html');
-            await page.locator('#clinica-select option').nth(1).waitFor({state:'attached'});
+            await page.locator('#clinica-select option[value]').first().waitFor({state:'attached'});
             await page.locator('#clinic-form button[type=submit]').click();
             await page.waitForURL('**/consultorio.html');
             await page.getByRole('link',{name:'Financeiro'}).click();
