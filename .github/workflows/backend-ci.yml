@@ -538,7 +538,8 @@ jobs:
           test -f "$credentials"
           VITALIS_PLAYWRIGHT_MODULE="$RUNNER_TEMP/b3-browser/node_modules/playwright" \
           VITALIS_BROWSER_ASSETS="$RUNNER_TEMP/b3-browser/node_modules" \
-          FINANCE_CREDENTIALS="$credentials" FINANCE_SCREENSHOTS="$GITHUB_WORKSPACE/finance-integrado-shots" \
+          FINANCE_CREDENTIALS="$credentials" FINANCE_TEST_DB_PASSWORD=vitalis-ci-root-password \
+          FINANCE_SCREENSHOTS="$GITHUB_WORKSPACE/finance-integrado-shots" \
           node --test tests/financeiro-integrado.browser.test.cjs
       - uses: actions/upload-artifact@v4
         if: always()

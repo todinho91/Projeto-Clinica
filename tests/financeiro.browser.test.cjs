@@ -53,6 +53,7 @@ test('financeiro sintético em Chromium desktop e móvel', { skip: !playwright, 
                 if(p==='/obrigacoes')return json({corte:String(sequence),obrigacoes:obligations.filter(o=>o.natureza===u.searchParams.get('natureza')),proximo_apos:null});
                 if(p==='/movimentos')return json({corte:String(sequence),movimentos:moves,proximo_apos:null});
                 if(p.endsWith('/historico'))return json({corte:String(sequence),eventos:[],proximo_apos:null});
+                if(p==='/recuperacao')return json({operacoes:[],proximo_apos:null});
                 if(p==='/recuperacao/preparar'){
                     const data=req.postDataJSON(); prepared.set(data.id,data); return json({id:data.id});
                 }

@@ -209,6 +209,8 @@ async function execute(pool, auth, type, body, proof, key, signingKey, recovery 
             return operationResult(c, ctx.clinic, token.id, true);
         }
         if (Date.now() >= token.exp) V.fail(409, 'COMPROVANTE_EXPIRADO');
+        // O bloqueio do titular/consultório já está adquirido nesta transação.
+        await ensureRecoveryClear(c,ctx,signingKey,recovery ? token.id : null);
         const [[oldKey]] = await c.execute('SELECT operacao_id, expira_em>UTC_TIMESTAMP(6) AS vigente FROM financeiro_idempotencia WHERE clinica_id=? AND chave=?', [ctx.clinic, key]);
         if (oldKey && Number(oldKey.vigente)) V.fail(409, 'CHAVE_EM_USO');
         const now = new Date(), today = V.localDay(now, ctx.zone);
@@ -476,6 +478,35 @@ async function recoveryRow(c, ctx, auth, id, secret) {
     const [[done]] = await c.execute('SELECT id FROM financeiro_operacoes WHERE clinica_id=? AND id=? AND ator_vinculo_id=?', [ctx.clinic,id,ctx.actor]);
     return { payload, closed: Boolean(closed), done: Boolean(done), otherSession: payload.session !== auth.sessionId };
 }
+async function markClosed(c,ctx,id,reason) {
+    await c.execute(
+        "INSERT INTO auditoria (clinica_id,usuario_id,acao,entidade_tipo,request_id,metadados) VALUES (?,?,'financeiro_encerrada','financeiro',?,JSON_OBJECT('id',?,'motivo',?))",
+        [ctx.clinic,ctx.user,'fin-close:'+id,id,reason]);
+}
+async function ensureRecoveryClear(c,ctx,secret,except=null) {
+    let after='0';
+    for (;;) {
+        const [rows]=await c.execute(
+            "SELECT CAST(a.id AS CHAR) id,a.request_id FROM auditoria a WHERE a.clinica_id=? AND a.usuario_id=? " +
+            "AND a.acao='financeiro_preparada' AND a.id>? " +
+            "AND NOT EXISTS (SELECT 1 FROM auditoria k WHERE k.clinica_id=a.clinica_id AND k.request_id=CONCAT('fin-ack:',SUBSTRING(a.request_id,10))) " +
+            "AND NOT EXISTS (SELECT 1 FROM auditoria x WHERE x.clinica_id=a.clinica_id AND x.request_id=CONCAT('fin-close:',SUBSTRING(a.request_id,10))) ORDER BY a.id LIMIT 100",
+            [ctx.clinic,ctx.user,after]);
+        for(const entry of rows) {
+            const id=entry.request_id.slice(9);
+            if(id===except)continue;
+            const row=await recoveryRow(c,ctx,{sessionId:'0'.repeat(64)},id,secret);
+            if(!row || row.closed)continue;
+            if(!row.done && Date.now()>=Date.parse(row.payload.proof.expira_em)) {
+                await markClosed(c,ctx,id,'expirada');
+                continue;
+            }
+            V.fail(409,'RECUPERACAO_PENDENTE');
+        }
+        if(rows.length<100)return;
+        after=rows[rows.length-1].id;
+    }
+}
 async function prepareDurable(pool, auth, type, body, secret, id) {
     requireRecoverySession(auth);
     normalize(type, body);
@@ -486,6 +517,7 @@ async function prepareDurable(pool, auth, type, body, secret, id) {
                 V.fail(409,'IDEMPOTENCIA_DIVERGENTE');
             return { id, tipo:type, expira_em:existing.payload.proof.expira_em, estado:existing.done?'confirmada':existing.closed?'encerrada':'pendente' };
         }
+        await ensureRecoveryClear(c,ctx,secret);
         const proof = V.prepareProof(ctx,type,secret,Date.now(),id);
         const cifrado = recoveryCrypto.seal({ type, body, proof, session: auth.sessionId },secret,recoveryScope(ctx,proof.id));
         await c.execute("INSERT INTO auditoria (clinica_id,usuario_id,acao,entidade_tipo,request_id,metadados) VALUES (?,?,'financeiro_preparada','financeiro',?,?)",
@@ -497,9 +529,7 @@ async function recoveryStatus(pool, auth, id, secret) {
     return transaction(pool, auth, async (c, ctx) => {
         const row = await recoveryRow(c,ctx,auth,id,secret);
         if (!row) V.fail(404, 'OPERACAO_NAO_ENCONTRADA');
-        const b = row.payload.body;
-        const resumo = Object.fromEntries(['id','versao','valor_centavos','meio','modalidade_cartao','competencia','natureza']
-            .filter(k => b[k] != null).map(k => [k,b[k]]));
+        const resumo = normalize(row.payload.type,row.payload.body);
         return { id, tipo:row.payload.type, expira_em:row.payload.proof.expira_em, outra_sessao:row.otherSession, resumo,
             estado:row.done?'confirmada':row.closed?'encerrada':Date.now()>=Date.parse(row.payload.proof.expira_em)?'expirada':'pendente' };
     });
@@ -516,8 +546,12 @@ async function recoveryList(pool, auth, secret, after = '0') {
         const items = [];
         for (const r of rows.slice(0,100)) {
             const id = r.request_id.slice(9), row = await recoveryRow(c,ctx,auth,id,secret);
+            if (row && !row.done && Date.now()>=Date.parse(row.payload.proof.expira_em)) {
+                await markClosed(c,ctx,id,'expirada');
+                continue;
+            }
             if (row) items.push({ id, tipo:row.payload.type, expira_em:row.payload.proof.expira_em,
-                outra_sessao:row.otherSession, estado:row.done?'confirmada':Date.now()>=Date.parse(row.payload.proof.expira_em)?'expirada':'pendente' });
+                outra_sessao:row.otherSession, estado:row.done?'confirmada':'pendente' });
         }
         return { operacoes:items, proximo_apos:rows.length>100?rows[99].id:null };
     });
@@ -533,9 +567,7 @@ async function closeRecovery(pool, auth, id, secret) {
         const row = await recoveryRow(c,ctx,auth,id,secret);
         if (!row) V.fail(404,'OPERACAO_NAO_ENCONTRADA');
         if (row.done) return { estado:'confirmada', id };
-        if (!row.closed) await c.execute(
-            "INSERT INTO auditoria (clinica_id,usuario_id,acao,entidade_tipo,request_id,metadados) VALUES (?,?,'financeiro_encerrada','financeiro',?,JSON_OBJECT('id',?))",
-            [ctx.clinic,ctx.user,'fin-close:'+id,id]);
+        if (!row.closed) await markClosed(c,ctx,id,'solicitada');
         return { estado:'encerrada', id };
     });
 }

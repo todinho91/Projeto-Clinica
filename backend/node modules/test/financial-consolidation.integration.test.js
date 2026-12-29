@@ -209,6 +209,10 @@ test('consolidação financeira R2 em MySQL 8 descartável', {
         await service.prepareDurable(measured,sessionAuth,'criar',create,signingKey,durableId);
         await assert.rejects(service.recoveryStatus(measured,{...a.auth,sessionId:'a'.repeat(64)},durableId,signingKey),e=>e.status===404);
         await assert.rejects(service.resume(measured,nextSession,durableId,signingKey),e=>e.status===409);
+        // Uma segunda aba e os contratos legados não podem contornar a tentativa.
+        await assert.rejects(service.prepareDurable(measured,sessionAuth,'criar',create,signingKey,randomUUID()),e=>e.code==='RECUPERACAO_PENDENTE');
+        const legacy=await service.prepare(measured,sessionAuth,'criar',signingKey);
+        await assert.rejects(service.execute(measured,sessionAuth,'criar',create,legacy.comprovante,legacy.id,signingKey),e=>e.code==='RECUPERACAO_PENDENTE');
         const firstDurable=await service.resume(measured,sessionAuth,durableId,signingKey);
         const repeatDurable=await service.resume(measured,nextSession,durableId,signingKey,true);
         assert.equal(firstDurable.id,repeatDurable.id);
@@ -220,6 +224,33 @@ test('consolidação financeira R2 em MySQL 8 descartável', {
         await service.prepareDurable(measured,sessionAuth,'criar',create,signingKey,closedId);
         await service.closeRecovery(measured,sessionAuth,closedId,signingKey);
         await assert.rejects(service.resume(measured,sessionAuth,closedId,signingKey),e=>e.status===409);
+        // Preparações concorrentes são serializadas pelo mesmo bloqueio.
+        const ids=[randomUUID(),randomUUID()];
+        const preparations=await Promise.allSettled(ids.map(id=>service.prepareDurable(measured,sessionAuth,'criar',create,signingKey,id)));
+        assert.equal(preparations.filter(x=>x.status==='fulfilled').length,1);
+        assert.equal(preparations.find(x=>x.status==='rejected').reason.code,'RECUPERACAO_PENDENTE');
+        const winning=ids[preparations.findIndex(x=>x.status==='fulfilled')];
+        const race=await Promise.allSettled([
+            service.resume(measured,sessionAuth,winning,signingKey),
+            service.closeRecovery(measured,sessionAuth,winning,signingKey)
+        ]);
+        const final=await service.recoveryStatus(measured,sessionAuth,winning,signingKey);
+        assert.ok(['confirmada','encerrada'].includes(final.estado));
+        if(final.estado==='confirmada')await service.acknowledge(measured,sessionAuth,winning,signingKey);
+        else assert.equal(race[0].status,'rejected');
+        const expiredId=randomUUID();
+        await service.prepareDurable(measured,sessionAuth,'criar',create,signingKey,expiredId);
+        const realNow=Date.now;
+        try {
+            Date.now=()=>realNow()+300001;
+            await assert.rejects(service.resume(measured,sessionAuth,expiredId,signingKey),e=>e.code==='COMPROVANTE_EXPIRADO');
+            await service.recoveryList(measured,sessionAuth,signingKey);
+        } finally {Date.now=realNow;}
+        assert.equal((await service.recoveryStatus(measured,sessionAuth,expiredId,signingKey)).estado,'encerrada');
+        const afterExpiry=randomUUID();
+        await service.prepareDurable(measured,sessionAuth,'criar',create,signingKey,afterExpiry);
+        await service.closeRecovery(measured,sessionAuth,afterExpiry,signingKey);
+
         // Datas efetivas reais em fusos distintos, com data civil preservada.
         function zonedStamp(instant, zone) {
             const parts = Object.fromEntries(new Intl.DateTimeFormat('sv-SE', {

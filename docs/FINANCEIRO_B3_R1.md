@@ -27,3 +27,13 @@ Abra http://127.0.0.1:5500/login.html e use as credenciais sintéticas do arquiv
 ## Limitações
 
 A projeção completa ainda percorre o histórico dentro da transação e pode reter bloqueios por períodos longos. Antes de produção, definir orçamento de latência e testar concorrência com carga representativa. Cobranças eletrônicas continuam simuladas, sem movimentação real. Delegações, invalidação de baixas, transferências, fechamento, exportação e retenção destrutiva dependem de etapas e políticas próprias.
+
+## 56-FIN-B3-R2 — Bloqueio e resolução
+
+A entrada no financeiro consulta a recuperação automaticamente. Operações preparadas e operações confirmadas sem reconhecimento bloqueiam novos lançamentos do titular no consultório. A API verifica a pendência sob os mesmos bloqueios transacionais antes de preparar ou executar, inclusive nos contratos anteriores. Repetições de uma operação já confirmada devolvem o resultado existente.
+
+O titular pode revisar os dados, reautorizar em outra sessão, reconhecer a confirmação ou encerrar uma tentativa. Tentativas expiradas sem movimento são encerradas automaticamente sob bloqueio, com registro de auditoria. Uma confirmação existente permanece pendente de reconhecimento mesmo depois da validade do comprovante. Nenhum evento financeiro é apagado.
+
+A validação integrada cobre perda de resposta após baixa parcial, recarga, duas abas, tentativa direta na API, reconhecimento, saldo e novo recebimento. A suíte MySQL cobre disputa entre preparação, encerramento e retomada. O teste de navegador também verifica nova sessão e revogação no banco descartável.
+
+Os riscos de duração dos bloqueios, crescimento da auditoria, retenção e rotação de chaves permanecem. Definir políticas antes de produção. A API segue restrita ao ambiente sintético.

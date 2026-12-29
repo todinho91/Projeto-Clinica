@@ -2,6 +2,7 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs/promises');
 const path=require('node:path');
+const {randomUUID}=require('node:crypto');
 
 test('homologação integrada B3 com API e MySQL descartáveis',{
     skip:!process.env.VITALIS_PLAYWRIGHT_MODULE || !process.env.FINANCE_CREDENTIALS,timeout:240000
@@ -91,10 +92,13 @@ test('homologação integrada B3 com API e MySQL descartáveis',{
             await click('Visão geral');
             await page.getByText('Receitas recebidas',{exact:false}).waitFor();
             await page.screenshot({path:path.join(output,'integrado-financeiro-'+viewport.width+'.png'),fullPage:true});
-            // Resposta perdida depois de uma confirmação real no servidor.
-            await click('Contas a pagar');await click('Nova despesa');
-            await label('Descrição').fill('Resposta perdida '+viewport.width);
-            await label('Valor em reais').fill('12,00');
+            // Perda de resposta após commit de baixa parcial, seguida de recarga e duas abas.
+            await click('Contas a receber');await click('Nova receita');
+            const title='Recuperação parcial '+viewport.width;
+            await label('Descrição').fill(title);await label('Valor em reais').fill('100,00');await confirm();
+            const obligation=page.locator('article').filter({hasText:title});
+            await obligation.getByRole('button',{name:'Registrar baixa'}).click();
+            await label('Valor em reais').fill('25,00');
             let lost=false;
             await page.route('**/recuperacao/*/retomar',async route=>{
                 if(lost)return route.continue();
@@ -104,14 +108,75 @@ test('homologação integrada B3 com API e MySQL descartáveis',{
             await click('Confirmar');
             await page.getByRole('button',{name:'Repetir mesma operação'}).waitFor();
             await page.reload();
-            await page.getByRole('button',{name:'Operações pendentes'}).click();
-            await page.getByRole('button',{name:'Revisar'}).first().click();
+            await page.getByRole('button',{name:'Revisar pendências'}).waitFor();
+            await click('Contas a receber');
+            await obligation.getByRole('button',{name:'Registrar baixa'}).click();
+            await page.getByRole('button',{name:'Revisar pendências'}).waitFor();
+            assert.equal(await page.getByRole('dialog').isVisible(),false);
+            const storage=await page.evaluate(()=>Object.fromEntries(Object.entries(sessionStorage)));
+            const second=await context.newPage();
+            await second.addInitScript(values=>{for(const [k,v] of Object.entries(values))sessionStorage.setItem(k,v);},storage);
+            await second.goto(base+'/financeiro.html');
+            await second.getByRole('button',{name:'Revisar pendências'}).waitFor();
+            await second.getByRole('button',{name:'Contas a receber'}).click();
+            await second.locator('article').filter({hasText:title}).getByRole('button',{name:'Registrar baixa'}).click();
+            assert.equal(await second.getByRole('dialog').isVisible(),false);
+            const headers={Authorization:'Bearer '+storage['vitalis.clinicToken']};
+            const api='http://localhost:3000/api/financeiro/v1';
+            const list=await (await context.request.get(api+'/obrigacoes?natureza=receber&limite=200',{headers})).json();
+            const original=list.obrigacoes.find(o=>o.descricao===title);
+            assert.equal(original.saldo_centavos,'7500');
+            const bypass=await context.request.post(api+'/recuperacao/preparar',{headers,data:{
+                id:randomUUID(),tipo:'baixar',dados:{id:original.id,versao:original.versao,
+                    valor_centavos:'2500',meio:'pix',efetivado_em:new Date(Date.now()-1000).toISOString()}}});
+            assert.equal(bypass.status(),409);assert.equal((await bypass.json()).error,'RECUPERACAO_PENDENTE');
+            const moves=await (await context.request.get(api+'/movimentos?limite=200',{headers})).json();
+            assert.equal(moves.movimentos.filter(m=>m.obrigacao_id===original.id&&m.tipo==='baixa').length,1);
+            await click('Revisar pendências');
+            await page.getByRole('button',{name:'Revisar',exact:true}).first().click();
             await click('Reconhecer registro');
             await page.getByRole('dialog').waitFor({state:'hidden'});
-            await click('Contas a pagar');
-            const recovered=page.locator('article').filter({hasText:'Resposta perdida '+viewport.width});
-            await recovered.waitFor();
-            assert.equal(await recovered.count(),1);
+            await click('Contas a receber');
+            await obligation.getByText(/Saldo R\$ 75,00/).waitFor();
+            await obligation.getByRole('button',{name:'Registrar baixa'}).click();
+            await label('Valor em reais').fill('25,00');await confirm();
+            await obligation.getByText(/Saldo R\$ 50,00/).waitFor();
+            await second.reload();
+            await second.getByRole('button',{name:'Contas a receber'}).click();
+            await second.locator('article').filter({hasText:title}).getByText(/Saldo R\$ 50,00/).waitFor();
+            await second.close();
+            if(viewport.width===1366){
+                const id=randomUUID();
+                const prep=await context.request.post(api+'/recuperacao/preparar',{headers,data:{id,tipo:'criar',
+                    dados:{natureza:'pagar',descricao:'Reautorização sintética',valor_centavos:'1200',
+                        competencia:new Date().toISOString().slice(0,10)}}});
+                assert.equal(prep.status(),200);
+                const renewed=await browser.newContext(),next=await renewed.newPage();
+                await next.goto(base+'/login.html');
+                await next.locator('#email').fill('titular.b3@example.test');
+                await next.locator('#senha').fill(password);
+                await next.locator('#login-form button[type=submit]').click();
+                await next.waitForURL('**/consultorio.html');
+                await next.goto(base+'/financeiro.html');
+                await next.getByRole('button',{name:'Revisar pendências'}).click();
+                await next.getByRole('button',{name:'Revisar',exact:true}).click();
+                await next.getByText('Descrição · Reautorização sintética').waitFor();
+                next.once('dialog',d=>d.accept());
+                await next.getByRole('button',{name:'Retomar mesma operação'}).click();
+                await next.getByRole('dialog').waitFor({state:'hidden'});
+                await renewed.close();
+                // Revogação real exclusivamente no schema descartável criado pelo script.
+                assert.ok(process.env.FINANCE_TEST_DB_PASSWORD);
+                const mysql=require('../backend/node modules/node_modules/mysql2/promise');
+                const db=await mysql.createConnection({host:'127.0.0.1',port:3306,user:'root',
+                    password:process.env.FINANCE_TEST_DB_PASSWORD,database:'vitalis_finance_b2_test'});
+                try{
+                    const [[schema]]=await db.query('SELECT DATABASE() db');
+                    assert.equal(schema.db,'vitalis_finance_b2_test');
+                    await db.execute("UPDATE usuarios SET auth_versao=auth_versao+1 WHERE email='titular.b3@example.test'");
+                }finally{await db.end();}
+                assert.equal((await context.request.get(api+'/recuperacao',{headers})).status(),401);
+            }
             await context.close();
         }
         const context=await browser.newContext(),page=await context.newPage();
