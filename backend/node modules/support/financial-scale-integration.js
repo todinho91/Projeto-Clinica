@@ -87,4 +87,4 @@ async function scale({ c, tenant, otherTenant, request, run, day }) {
     console.info(JSON.stringify({ scale: 'financial', initialEvents: 9999, finalSequence: more.sequence,
         finalEvents: String(BigInt(more.sequence) + 1n), elapsedMs: Math.round(performance.now() - start), heapDeltaBytes: process.memoryUsage().heapUsed - heapStart }));
 }
-module.exports = { scale };
+module.exports = { scale, seed };

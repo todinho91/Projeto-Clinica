@@ -367,4 +367,4 @@ async function operation(pool, auth, operationId) {
         return operationResult(c, ctx.clinic, operationId, true);
     });
 }
-module.exports = { prepare, execute, read, listObligations, ledger, operation, TYPES };
+module.exports = { prepare, execute, read, listObligations, ledger, operation, TYPES, eventPages };
