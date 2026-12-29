@@ -26,7 +26,7 @@ cleanup() {
     [[ -z $web ]] || kill "$web" 2>/dev/null || true
     if [[ $created == 1 ]]; then
         echo "Removendo somente o banco descartável criado por este processo: $db"
-        mysql_local -e "DROP DATABASE \`$db\`" || echo "Remova manualmente o banco descartável $db." >&2
+        MYSQL_PWD=$dbpass mysql_local -e "DROP DATABASE \`$db\`" || echo "Remova manualmente o banco descartável $db." >&2
     fi
 }
 trap cleanup EXIT

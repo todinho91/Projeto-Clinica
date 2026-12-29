@@ -170,6 +170,10 @@ test('API financeira em MySQL 8 descartável', { skip: process.env.FINANCE_API_T
         const summary = await request(cards, 'GET', '/resumo?inicio=' + today + '&fim=' + today);
         assert.equal(summary.body.competencia_e_caixa.despesas_pagas, '1500');
         assert.equal(summary.body.competencia_e_caixa.a_pagar, '3500');
+        assert.equal(summary.body.saldo_caixa, '-1500');
+        const periodLedger = await request(cards, 'GET', '/movimentos?inicio=' + today + '&fim=' + today);
+        assert.equal(periodLedger.body.movimentos.length, 2);
+        assert.equal((await request(cards, 'GET', '/movimentos?inicio=2026-02-30&fim=2026-03-01')).status, 400);
         assert.ok([401,403].includes((await request(a, 'GET', '/capacidade')).status));
         assert.equal((await request(secretary, 'GET', '/capacidade')).status, 403);
         assert.equal((await request(b, 'GET', '/obrigacoes/' + cardId + '/historico')).status, 404);
