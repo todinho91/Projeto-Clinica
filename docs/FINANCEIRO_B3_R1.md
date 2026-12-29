@@ -1,0 +1,29 @@
+# 56-FIN-B3-R1
+
+## Recuperação e segurança
+
+Cada tentativa recebe um UUID antes do envio. A preparação persiste no servidor o comando cifrado com AES-256-GCM, com chave derivada da chave financeira e contexto de consultório, vínculo e operação. A sessão é identificada por um resumo do token com identificador aleatório. Nenhum token ou comando é gravado pelo novo fluxo em armazenamento persistente do navegador.
+
+A retomada revalida a autorização. Outra sessão do mesmo titular exige confirmação explícita. Uma tentativa expirada deve ser encerrada antes de iniciar outra. A confirmação de leitura retira operações concluídas da lista de recuperação. Encerramento e execução são serializados pelos bloqueios existentes. Repetições usam o mesmo identificador. A validade do comprovante permanece em cinco minutos.
+
+A tabela de auditoria existente conserva os registros cifrados. Rotação de chaves, retenção e limites operacionais da fila exigem política aprovada antes de produção. A perda da chave impede recuperar comandos pendentes. A API continua exclusiva do ambiente sintético.
+
+## Evidências
+
+A CI executa a interface simulada e um navegador integrado à API e ao MySQL 8 descartável. O script cria um banco novo, recusa banco existente e remove o banco criado ao encerrar. A suíte de escala mede o resumo nos cortes 25.500 e 50.000 e registra tempo, memória e duração das transações e consultas de bloqueio. Latência das consultas com FOR UPDATE não equivale exclusivamente a espera por locks.
+
+## Homologação Ubuntu
+
+Use Node 22, MySQL 8 local descartável, mysql, npm, Python 3, curl e ss. Confira o SHA publicado no relatório e use-o no comando.
+
+```bash
+git fetch origin feat/vitalis-56-fin-b3
+git switch --detach SHA_PUBLICADO
+bash scripts/vitalis-homologar-56-fin-b3.sh "$(git rev-parse HEAD)"
+```
+
+Abra http://127.0.0.1:5500/login.html e use as credenciais sintéticas do arquivo indicado pelo script. A API usa a porta 3000. Ctrl+C encerra os serviços e remove o banco criado. Confira a mensagem de limpeza. O financeiro deve permitir ao titular registrar movimentos manuais, recuperar tentativas e consultar relatórios. A secretária não deve ter acesso.
+
+## Limitações
+
+A projeção completa ainda percorre o histórico dentro da transação e pode reter bloqueios por períodos longos. Antes de produção, definir orçamento de latência e testar concorrência com carga representativa. Cobranças eletrônicas continuam simuladas, sem movimentação real. Delegações, invalidação de baixas, transferências, fechamento, exportação e retenção destrutiva dependem de etapas e políticas próprias.

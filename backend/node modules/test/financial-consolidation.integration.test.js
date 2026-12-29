@@ -5,7 +5,7 @@ const { randomBytes, randomUUID } = require('node:crypto');
 const { performance } = require('node:perf_hooks');
 
 test('consolidação financeira R2 em MySQL 8 descartável', {
-    skip: process.env.FINANCE_R2_TEST !== '1', timeout: 900000
+    skip: process.env.FINANCE_R2_TEST !== '1', timeout: 1800000
 }, async () => {
     assert.equal(process.env.TEST_DB_HOST, '127.0.0.1');
     assert.equal(process.env.TEST_DB_DATABASE, 'vitalis_finance_b2_test');
@@ -127,6 +127,26 @@ test('consolidação financeira R2 em MySQL 8 descartável', {
         await expectConflict(run(a, 'estornar', { id: mid, versao: 502, valor_centavos: '1', efetivado_em: now(), confirmacao: true, motivo: 'Excesso' }));
         await seed(c, b, 50000, day);
         const scaleMs = performance.now() - initial;
+        // Mede o endpoint de resumo sob o mesmo protocolo transacional da API.
+        const summaries=[];
+        for (const [tenant,cut,expected] of [[a,'25500',String(24998n*10000n+12000n)],[b,'50000','500000000']]) {
+            sample();
+            const before=process.memoryUsage(), start=performance.now(), d=durations.length, l=locks.length;
+            const result=await service.summary(measured,tenant.auth,{inicio:day,fim:day,cut});
+            sample();
+            assert.equal(result.competencia_e_caixa.receitas_previstas,expected);
+            assert.equal(result.saldo_caixa,'0');
+            summaries.push({cut,ms:Math.round(performance.now()-start),heapBefore:before.heapUsed,
+                heapAfter:process.memoryUsage().heapUsed,rss:process.memoryUsage().rss,
+                transactionMs:durations.slice(d).map(Math.round),lockingQueryMs:locks.slice(l).map(Math.round)});
+        }
+        const concurrentStart=performance.now();
+        const [snapshot,write]=await Promise.all([
+            service.summary(measured,a.auth,{inicio:day,fim:day,cut:'25500'}),run(a,'criar',create)
+        ]);
+        assert.equal(snapshot.corte,'25500');assert.ok(write.id);
+        console.info(JSON.stringify({suite:'resumo-b3-r1',summaries,concurrentMs:Math.round(performance.now()-concurrentStart)}));
+
         async function paginate(t, cut, expected, options = {}) {
             let after = '0', count = 0, previous = 0n;
             for (;;) {
@@ -182,6 +202,24 @@ test('consolidação financeira R2 em MySQL 8 descartável', {
         const [[absent]] = await c.execute('SELECT COUNT(*) n FROM financeiro_operacoes WHERE clinica_id=? AND id=?', [isolated.clinic,failed.id]);
         assert.equal(Number(absent.n), 0);
         await run(isolated, 'criar', create, failed);
+        // Recuperação após perda de resposta e troca de sessão, com confirmação idempotente.
+        const sessionAuth={...isolated.auth,sessionId:'a'.repeat(64)};
+        const nextSession={...sessionAuth,sessionId:'b'.repeat(64)};
+        const durableId=randomUUID();
+        await service.prepareDurable(measured,sessionAuth,'criar',create,signingKey,durableId);
+        await assert.rejects(service.recoveryStatus(measured,{...a.auth,sessionId:'a'.repeat(64)},durableId,signingKey),e=>e.status===404);
+        await assert.rejects(service.resume(measured,nextSession,durableId,signingKey),e=>e.status===409);
+        const firstDurable=await service.resume(measured,sessionAuth,durableId,signingKey);
+        const repeatDurable=await service.resume(measured,nextSession,durableId,signingKey,true);
+        assert.equal(firstDurable.id,repeatDurable.id);
+        assert.equal((await service.recoveryStatus(measured,nextSession,durableId,signingKey)).estado,'confirmada');
+        assert.ok((await service.recoveryList(measured,nextSession,signingKey)).operacoes.some(x=>x.id===durableId));
+        await service.acknowledge(measured,nextSession,durableId,signingKey);
+        assert.ok(!(await service.recoveryList(measured,nextSession,signingKey)).operacoes.some(x=>x.id===durableId));
+        const closedId=randomUUID();
+        await service.prepareDurable(measured,sessionAuth,'criar',create,signingKey,closedId);
+        await service.closeRecovery(measured,sessionAuth,closedId,signingKey);
+        await assert.rejects(service.resume(measured,sessionAuth,closedId,signingKey),e=>e.status===409);
         // Datas efetivas reais em fusos distintos, com data civil preservada.
         function zonedStamp(instant, zone) {
             const parts = Object.fromEntries(new Intl.DateTimeFormat('sv-SE', {

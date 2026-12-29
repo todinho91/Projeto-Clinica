@@ -31,6 +31,28 @@ function createFinanceRouter(pool) {
         V.fields(req.query, ['inicio','fim','corte']);
         return service.summary(pool, auth(req), { inicio: req.query.inicio, fim: req.query.fim, cut: req.query.corte });
     }));
+    const secret = () => process.env.FINANCE_OPERATION_KEY;
+    router.get('/recuperacao', wrap(req => {
+        V.fields(req.query, ['apos']);
+        return service.recoveryList(pool, auth(req), secret(), req.query.apos == null ? '0' : V.id(req.query.apos));
+    }));
+    router.post('/recuperacao/preparar', wrap(req => {
+        V.fields(req.body, ['id','tipo','dados']);
+        return service.prepareDurable(pool, auth(req), req.body.tipo, req.body.dados, secret(), req.body.id);
+    }));
+    router.get('/recuperacao/:id', wrap(req => service.recoveryStatus(pool, auth(req), req.params.id, secret())));
+    router.post('/recuperacao/:id/retomar', wrap(req => {
+        V.fields(req.body, ['reautorizar']);
+        return service.resume(pool, auth(req), req.params.id, secret(), req.body.reautorizar === true);
+    }));
+    router.post('/recuperacao/:id/confirmar-leitura', wrap(req => {
+        V.fields(req.body, []);
+        return service.acknowledge(pool, auth(req), req.params.id, secret());
+    }));
+    router.post('/recuperacao/:id/encerrar', wrap(req => {
+        V.fields(req.body, []);
+        return service.closeRecovery(pool, auth(req), req.params.id, secret());
+    }));
     router.post('/operacoes/preparar', wrap(req => {
         V.fields(req.body, ['tipo']);
         return service.prepare(pool, auth(req), req.body.tipo, process.env.FINANCE_OPERATION_KEY);
@@ -71,12 +93,7 @@ function createFinanceRouter(pool) {
             natureza: req.query.natureza, estado: req.query.estado });
     }));
     router.get('/obrigacoes/:id/historico', wrap(req => {
-        V.fields(req.query, ['corte','apos','limite','inicio','fim']);
-        let period = null;
-        if (req.query.inicio != null || req.query.fim != null) {
-            period = [V.date(req.query.inicio), V.date(req.query.fim)];
-            if (period[0] > period[1]) V.fail(400, 'PERIODO_INVALIDO');
-        }
+        V.fields(req.query, ['corte','apos','limite']);
         let after = ['0',0];
         if (req.query.apos != null) {
             const m = typeof req.query.apos === 'string' && /^(0|[1-9][0-9]{0,19}):([1-9][0-9]{0,8})$/.exec(req.query.apos);

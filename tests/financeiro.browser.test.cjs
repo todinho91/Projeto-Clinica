@@ -40,7 +40,7 @@ test('financeiro sintético em Chromium desktop e móvel', { skip: !playwright, 
                 if(!assets)return route.abort();
                 await route.fulfill({path:path.join(assets,file),contentType:'text/css'});
             });
-            let obligations=[],moves=[],sequence=0,proofs=0,executions=[],failOnce=true;
+            let obligations=[],moves=[],sequence=0,executions=[],failOnce=true; const prepared=new Map();
             const headers={'access-control-allow-origin':'*','access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,OPTIONS'};
             await page.route('http://localhost:3000/api/financeiro/v1/**',async route=>{
                 const req=route.request(),u=new URL(req.url()),p=u.pathname.split('/v1')[1];
@@ -53,20 +53,28 @@ test('financeiro sintético em Chromium desktop e móvel', { skip: !playwright, 
                 if(p==='/obrigacoes')return json({corte:String(sequence),obrigacoes:obligations.filter(o=>o.natureza===u.searchParams.get('natureza')),proximo_apos:null});
                 if(p==='/movimentos')return json({corte:String(sequence),movimentos:moves,proximo_apos:null});
                 if(p.endsWith('/historico'))return json({corte:String(sequence),eventos:[],proximo_apos:null});
-                if(p==='/operacoes/preparar')return json({id:'proof'+(++proofs),comprovante:'synthetic-proof-'+proofs});
-                if(p.endsWith('/executar')){
-                    const body=req.postDataJSON();executions.push({key:req.headers()['idempotency-key'],body});
+                if(p==='/recuperacao/preparar'){
+                    const data=req.postDataJSON(); prepared.set(data.id,data); return json({id:data.id});
+                }
+                const match=/^\/recuperacao\/([^/]+)\/(retomar|encerrar|confirmar-leitura)$/.exec(p);
+                if(match){
+                    const [,id,action]=match, data=prepared.get(id);
+                    if(action==='encerrar'||action==='confirmar-leitura')return json({estado:'encerrada'});
+                    executions.push({key:id,body:data});
                     if(failOnce){failOnce=false;return route.abort('failed');}
-                    const d=body.dados;sequence++;
-                    if(p==='/operacoes/criar/executar'){
-                        const id=String(obligations.length+1);
-                        obligations.push({...d,id,versao:1,estado:'aberta',pago_centavos:'0',saldo_centavos:d.valor_centavos});
-                    } else if(p==='/operacoes/baixar/executar'){
-                        const o=obligations.find(o=>o.id===d.id);o.versao++;o.estado='parcial';o.pago_centavos=String(BigInt(o.pago_centavos)+BigInt(d.valor_centavos));
+                    const d=data.dados;sequence++;
+                    if(data.tipo==='criar'){
+                        const oid=String(obligations.length+1);
+                        obligations.push({...d,id:oid,versao:1,estado:'aberta',pago_centavos:'0',saldo_centavos:d.valor_centavos});
+                    } else if(data.tipo==='baixar'){
+                        const o=obligations.find(o=>o.id===d.id);
+                        if(BigInt(d.valor_centavos)>BigInt(o.saldo_centavos))
+                            return route.fulfill({status:409,headers,contentType:'application/json',body:JSON.stringify({error:'SALDO_INSUFICIENTE'})});
+                        o.versao++;o.estado='parcial';o.pago_centavos=String(BigInt(o.pago_centavos)+BigInt(d.valor_centavos));
                         o.saldo_centavos=String(BigInt(o.valor_centavos)-BigInt(o.pago_centavos));
                         moves.push({id:String(moves.length+1),tipo:'baixa',direcao:'entrada',valor_centavos:d.valor_centavos,meio:d.meio,modalidade_cartao:d.modalidade_cartao,data_local:'2026-12-29'});
                     }
-                    return json({id:'synthetic'});
+                    return json({id});
                 }
                 return route.fulfill({status:404,headers,body:'{}'});
             });
@@ -83,6 +91,9 @@ test('financeiro sintético em Chromium desktop e móvel', { skip: !playwright, 
             assert.equal(executions[0].key,executions[1].key);
             assert.deepEqual(executions[0].body,executions[1].body);
             await page.getByRole('button',{name:'Registrar baixa'}).click();
+            await page.getByLabel('Valor em reais').fill('200,00');
+            await page.getByRole('button',{name:'Confirmar'}).click();
+            await page.getByText(/excede o saldo disponível/).waitFor();
             await page.getByLabel('Valor em reais').fill('25,00');
             await page.getByLabel('Meio',{exact:true}).selectOption('credito');
             await page.getByRole('button',{name:'Confirmar'}).click();

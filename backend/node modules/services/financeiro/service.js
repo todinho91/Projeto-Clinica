@@ -1,4 +1,5 @@
 const V = require('./validation');
+const recoveryCrypto = require('./recovery-crypto');
 
 async function authorize(c, auth) {
     if (!auth || auth.tokenType !== 'clinic' || !Number.isSafeInteger(auth.userId)
@@ -176,8 +177,8 @@ function normalize(type, body) {
         if (typeof body.efetivado_em !== 'string') V.fail(400, 'EFETIVACAO_INVALIDA');
     }
     if (type === 'baixar' && !['pix','cartao','dinheiro','outro'].includes(body.meio)) V.fail(400, 'MEIO_INVALIDO');
-    if (type === 'baixar' && Object.hasOwn(body, 'modalidade_cartao')
-        && (body.meio !== 'cartao' || !['credito','debito'].includes(body.modalidade_cartao))) V.fail(400, 'MODALIDADE_INVALIDA');
+    if (type === 'baixar' && ((body.meio === 'cartao' && !['credito','debito'].includes(body.modalidade_cartao))
+        || (body.meio !== 'cartao' && Object.hasOwn(body, 'modalidade_cartao')))) V.fail(400, 'MODALIDADE_INVALIDA');
     if (type === 'estornar' && body.confirmacao !== true) V.fail(422, 'DEVOLUCAO_NAO_CONFIRMADA');
     if (type === 'retificar') {
         if (!Object.hasOwn(body, 'local_id')) V.fail(400, 'LOCAL_INVALIDO');
@@ -190,11 +191,16 @@ function normalize(type, body) {
     return b;
 }
 
-async function execute(pool, auth, type, body, proof, key, signingKey) {
+async function execute(pool, auth, type, body, proof, key, signingKey, recovery = null) {
     const b = normalize(type, body);
     if (typeof key !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(key)) V.fail(400, 'CHAVE_INVALIDA');
     return transaction(pool, auth, async (c, ctx, cut) => {
         const token = V.verifyProof(proof, ctx, type, signingKey);
+        if (recovery) {
+            const prep = await recoveryRow(c, ctx, auth, token.id, signingKey);
+            if (!prep || prep.closed) V.fail(409, 'OPERACAO_ENCERRADA');
+            if (prep.otherSession && !recovery.reauthorize) V.fail(409, 'REAUTORIZACAO_NECESSARIA');
+        }
         const digest = V.hash({ type, body: b });
         const [[existing]] = await c.execute('SELECT tipo,hash_canonico,ator_vinculo_id FROM financeiro_operacoes WHERE clinica_id=? AND id=?', [ctx.clinic, token.id]);
         if (existing) {
@@ -450,4 +456,98 @@ async function history(pool, auth, { id, cut, after = ['0',0], limit = 100 }) {
         return { corte, eventos: rows, proximo_apos: null };
     });
 }
-module.exports = { prepare, execute, read, listObligations, ledger, operation, workspace, summary, history, TYPES, eventPages };
+// A intenção cifrada permanece na auditoria do consultório. O navegador recebe somente o ID.
+function recoveryScope(ctx, id) { return [ctx.clinic, ctx.actor, id]; }
+function requireRecoverySession(auth) {
+    if (typeof auth?.sessionId !== 'string' || !/^[a-f0-9]{64}$/.test(auth.sessionId))
+        V.fail(401, 'NOVA_SESSAO_NECESSARIA');
+}
+async function recoveryRow(c, ctx, auth, id, secret) {
+    requireRecoverySession(auth);
+    if (typeof id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id))
+        V.fail(400, 'ID_INVALIDO');
+    const [[row]] = await c.execute(
+        "SELECT metadados FROM auditoria WHERE clinica_id=? AND usuario_id=? AND request_id=? AND acao='financeiro_preparada'",
+        [ctx.clinic,ctx.user,'fin-prep:'+id]);
+    if (!row) return null;
+    const meta = typeof row.metadados === 'string' ? JSON.parse(row.metadados) : row.metadados;
+    const payload = recoveryCrypto.open(meta.cifrado, secret, recoveryScope(ctx,id));
+    const [[closed]] = await c.execute("SELECT id FROM auditoria WHERE clinica_id=? AND request_id=?", [ctx.clinic,'fin-close:'+id]);
+    const [[done]] = await c.execute('SELECT id FROM financeiro_operacoes WHERE clinica_id=? AND id=? AND ator_vinculo_id=?', [ctx.clinic,id,ctx.actor]);
+    return { payload, closed: Boolean(closed), done: Boolean(done), otherSession: payload.session !== auth.sessionId };
+}
+async function prepareDurable(pool, auth, type, body, secret, id) {
+    requireRecoverySession(auth);
+    normalize(type, body);
+    return transaction(pool, auth, async (c, ctx) => {
+        const existing = await recoveryRow(c,ctx,auth,id,secret);
+        if (existing) {
+            if (existing.otherSession || existing.payload.type !== type || V.hash(existing.payload.body) !== V.hash(body))
+                V.fail(409,'IDEMPOTENCIA_DIVERGENTE');
+            return { id, tipo:type, expira_em:existing.payload.proof.expira_em, estado:existing.done?'confirmada':existing.closed?'encerrada':'pendente' };
+        }
+        const proof = V.prepareProof(ctx,type,secret,Date.now(),id);
+        const cifrado = recoveryCrypto.seal({ type, body, proof, session: auth.sessionId },secret,recoveryScope(ctx,proof.id));
+        await c.execute("INSERT INTO auditoria (clinica_id,usuario_id,acao,entidade_tipo,request_id,metadados) VALUES (?,?,'financeiro_preparada','financeiro',?,?)",
+            [ctx.clinic,ctx.user,'fin-prep:'+proof.id,JSON.stringify({ cifrado, tipo:type, expira_em:proof.expira_em })]);
+        return { id:proof.id, tipo:type, expira_em:proof.expira_em, estado:'pendente' };
+    });
+}
+async function recoveryStatus(pool, auth, id, secret) {
+    return transaction(pool, auth, async (c, ctx) => {
+        const row = await recoveryRow(c,ctx,auth,id,secret);
+        if (!row) V.fail(404, 'OPERACAO_NAO_ENCONTRADA');
+        const b = row.payload.body;
+        const resumo = Object.fromEntries(['id','versao','valor_centavos','meio','modalidade_cartao','competencia','natureza']
+            .filter(k => b[k] != null).map(k => [k,b[k]]));
+        return { id, tipo:row.payload.type, expira_em:row.payload.proof.expira_em, outra_sessao:row.otherSession, resumo,
+            estado:row.done?'confirmada':row.closed?'encerrada':Date.now()>=Date.parse(row.payload.proof.expira_em)?'expirada':'pendente' };
+    });
+}
+async function recoveryList(pool, auth, secret, after = '0') {
+    requireRecoverySession(auth);
+    return transaction(pool, auth, async (c, ctx) => {
+        const [rows] = await c.execute(
+            "SELECT CAST(a.id AS CHAR) id,a.request_id FROM auditoria a WHERE a.clinica_id=? AND a.usuario_id=? " +
+            "AND a.acao='financeiro_preparada' AND a.id>? " +
+            "AND NOT EXISTS (SELECT 1 FROM auditoria k WHERE k.clinica_id=a.clinica_id AND k.request_id=CONCAT('fin-ack:',SUBSTRING(a.request_id,10))) " +
+            "AND NOT EXISTS (SELECT 1 FROM auditoria x WHERE x.clinica_id=a.clinica_id AND x.request_id=CONCAT('fin-close:',SUBSTRING(a.request_id,10))) ORDER BY a.id LIMIT 101",
+            [ctx.clinic,ctx.user,after]);
+        const items = [];
+        for (const r of rows.slice(0,100)) {
+            const id = r.request_id.slice(9), row = await recoveryRow(c,ctx,auth,id,secret);
+            if (row) items.push({ id, tipo:row.payload.type, expira_em:row.payload.proof.expira_em,
+                outra_sessao:row.otherSession, estado:row.done?'confirmada':Date.now()>=Date.parse(row.payload.proof.expira_em)?'expirada':'pendente' });
+        }
+        return { operacoes:items, proximo_apos:rows.length>100?rows[99].id:null };
+    });
+}
+async function resume(pool, auth, id, secret, reauthorize = false) {
+    const row = await transaction(pool, auth, (c,ctx)=>recoveryRow(c,ctx,auth,id,secret));
+    if (!row) V.fail(404, 'OPERACAO_NAO_ENCONTRADA');
+    if (row.otherSession && !reauthorize) V.fail(409, 'REAUTORIZACAO_NECESSARIA');
+    return execute(pool,auth,row.payload.type,row.payload.body,row.payload.proof.comprovante,id,secret,{ reauthorize });
+}
+async function closeRecovery(pool, auth, id, secret) {
+    return transaction(pool, auth, async (c,ctx)=>{
+        const row = await recoveryRow(c,ctx,auth,id,secret);
+        if (!row) V.fail(404,'OPERACAO_NAO_ENCONTRADA');
+        if (row.done) return { estado:'confirmada', id };
+        if (!row.closed) await c.execute(
+            "INSERT INTO auditoria (clinica_id,usuario_id,acao,entidade_tipo,request_id,metadados) VALUES (?,?,'financeiro_encerrada','financeiro',?,JSON_OBJECT('id',?))",
+            [ctx.clinic,ctx.user,'fin-close:'+id,id]);
+        return { estado:'encerrada', id };
+    });
+}
+async function acknowledge(pool, auth, id, secret) {
+    return transaction(pool, auth, async (c,ctx)=>{
+        const row=await recoveryRow(c,ctx,auth,id,secret);
+        if(!row) V.fail(404,'OPERACAO_NAO_ENCONTRADA');
+        if(!row.done) V.fail(409,'OPERACAO_NAO_CONFIRMADA');
+        const [[ack]]=await c.execute("SELECT id FROM auditoria WHERE clinica_id=? AND request_id=?",[ctx.clinic,'fin-ack:'+id]);
+        if(!ack) await c.execute("INSERT INTO auditoria (clinica_id,usuario_id,acao,entidade_tipo,request_id,metadados) VALUES (?,?,'financeiro_reconhecida','financeiro',?,JSON_OBJECT('id',?))",[ctx.clinic,ctx.user,'fin-ack:'+id,id]);
+        return {estado:'confirmada',id};
+    });
+}
+module.exports = { acknowledge, prepare, execute, read, listObligations, ledger, operation, workspace, summary, history,
+    prepareDurable, recoveryStatus, recoveryList, resume, closeRecovery, TYPES, eventPages };

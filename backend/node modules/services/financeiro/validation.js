@@ -45,8 +45,9 @@ function signingKey(key) {
     return key;
 }
 function mac(payload, key) { return createHmac('sha256', signingKey(key)).update(payload).digest(); }
-function prepareProof(context, type, key, now = Date.now()) {
-    const operation = randomUUID();
+function prepareProof(context, type, key, now = Date.now(), operation = randomUUID()) {
+    if (typeof operation !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(operation))
+        fail(400, 'ID_INVALIDO');
     const payload = Buffer.from(JSON.stringify({
         v: 1, id: operation, clinic: String(context.clinic), actor: String(context.actor),
         type, exp: now + 300000

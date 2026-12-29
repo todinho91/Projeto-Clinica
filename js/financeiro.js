@@ -2,12 +2,54 @@
     const $ = id => document.getElementById(id);
     const root = $('finance-content'), status = $('finance-status'), dialog = $('finance-dialog');
     const fields = $('dialog-fields'), form = $('finance-form'), submit = $('dialog-submit');
-    const api = (path, options = {}) => apiRequest('/financeiro/v1' + path, options);
+    async function api(path, options = {}) {
+        const headers = new Headers(options.headers || {});
+        if (session.clinicToken) headers.set('Authorization', 'Bearer '+session.clinicToken);
+        if (options.body) headers.set('Content-Type','application/json');
+        let response, data;
+        try {
+            response=await fetch(API_URL+'/financeiro/v1'+path,{...options,headers});
+            data=await response.json();
+        } catch {
+            const e=new Error('Comunicação interrompida. O resultado pode ser desconhecido.');
+            e.status=0; throw e;
+        }
+        if(!response.ok){
+            const e=new Error(data.error||'ERRO_INTERNO');e.status=response.status;e.code=data.error;throw e;
+        }
+        return data;
+    }
+    const messages = {
+        SALDO_INSUFICIENTE:'O valor excede o saldo disponível.',
+        VERSAO_DIVERGENTE:'A obrigação foi alterada. Feche e atualize os dados antes de tentar novamente.',
+        COMPROVANTE_EXPIRADO:'O comprovante expirou. Revise a operação.',
+        RETROATIVIDADE_BLOQUEADA:'A data informada não é permitida para esta operação.',
+        EFETIVACAO_INVALIDA:'A data de efetivação é inválida.',
+        VALOR_INVALIDO:'O valor informado é inválido.',
+        DATA_INVALIDA:'A data informada é inválida.',
+        ESTORNO_EXCEDE_BAIXA:'O estorno excede o valor efetivamente movimentado.',
+        OBRIGACAO_INATIVA:'A obrigação não permite esta operação.',
+        SALDO_LIQUIDO_NAO_ZERO:'A obrigação possui movimentação líquida.',
+        SESSAO_REVOGADA:'Sessão revogada. Entre novamente para consultar a operação.',
+        NOVA_SESSAO_NECESSARIA:'Entre novamente para recuperar operações.',
+        TITULAR_VERIFICADO_OBRIGATORIO:'Acesso reservado ao titular autorizado.',
+        REAUTORIZACAO_NECESSARIA:'Confirme a recuperação nesta sessão.'
+    };
+    const explain = e => messages[e.code] || (e.status===401?'Sessão expirada. Entre novamente.':
+        e.status===403?'Acesso não autorizado.':e.status===0?e.message:'Não foi possível concluir a operação.');
+    const definitive = e => [400,404,409,422].includes(e.status) && [
+        'SALDO_INSUFICIENTE','VERSAO_DIVERGENTE','COMPROVANTE_EXPIRADO','RETROATIVIDADE_BLOQUEADA',
+        'EFETIVACAO_INVALIDA','VALOR_INVALIDO','DATA_INVALIDA','ESTORNO_EXCEDE_BAIXA','OBRIGACAO_INATIVA',
+        'SALDO_LIQUIDO_NAO_ZERO','CAMPOS_INVALIDOS','MODALIDADE_INVALIDA','CONSULTA_JA_VINCULADA',
+        'OBRIGACAO_NAO_ENCONTRADA','BAIXA_NAO_ENCONTRADA','LOCAL_NAO_ENCONTRADO','LOCAL_INALTERADO',
+        'DEVOLUCAO_NAO_CONFIRMADA','NATUREZA_IMUTAVEL','TEXTO_INVALIDO','MEIO_INVALIDO'
+    ].includes(e.code);
+    const post=(path,body)=>api(path,{method:'POST',body:JSON.stringify(body)});
     const labels = { pix:'Pix', cartao:'Cartão', cartao_credito:'Cartão de crédito',
         cartao_debito:'Cartão de débito', dinheiro:'Dinheiro', outro:'Outro' };
     const states = { aberta:'Pendente', parcial:'Parcial', quitada:'Quitada', cancelada:'Cancelada', substituida:'Substituída' };
     let tab = 'overview', zone = 'America/Sao_Paulo', cut = null, cursor = null, stack = [], generation = 0;
-    let period, locations = [], currentCommand = null, pending = null, simulation = null;
+    let period, locations = [], currentCommand = null, pending = null, simulation = null, busy = false;
     function el(tag, text, cls) {
         const e = document.createElement(tag);
         if (text != null) e.textContent = text;
@@ -49,6 +91,7 @@
     }
     function showDialog(title, setup, build) {
         if (pending) { status.textContent = 'Existe uma operação sem resposta. Consulte ou repita a mesma operação antes de continuar.'; return; }
+        submit.type='submit';submit.onclick=null;
         fields.replaceChildren(); $('dialog-title').textContent = title; $('dialog-status').textContent = '';
         submit.textContent = 'Confirmar'; submit.disabled=false; submit.hidden=false; $('dialog-check').hidden=true;
         $('dialog-cancel').onclick=closeCommand;
@@ -120,40 +163,87 @@
                 motivo:value('motivo'),confirmacao:true,efetivado_em:stamp()}};
         });
     }
-    async function sendPending() {
-        if(!pending || submit.disabled) return;
-        submit.disabled=true; $('dialog-status').textContent='Enviando…';
-        try {
-            if(!pending.proof) pending.proof=await api('/operacoes/preparar',{method:'POST',body:JSON.stringify({tipo:pending.type})});
-            await api('/operacoes/'+pending.type+'/executar',{method:'POST',
-                body:JSON.stringify({dados:pending.body,comprovante:pending.proof.comprovante}),
-                headers:{'Idempotency-Key':pending.proof.id}});
-            pending=null; dialog.close(); status.textContent='Operação registrada.'; await render(true);
-        } catch(e) {
-            $('dialog-status').textContent=e.message+' Se houve falha de comunicação, consulte ou repita com o mesmo identificador.';
-            $('dialog-check').hidden=!pending?.proof;
-            submit.textContent='Repetir mesma operação'; submit.disabled=false;
-            for(const control of fields.querySelectorAll('input,select,textarea,button'))control.disabled=true;
-        }
+    function lockForm(locked) {
+        busy=locked; submit.disabled=locked;
+        $('dialog-cancel').disabled=locked; $('dialog-check').disabled=locked;
+        for(const control of fields.querySelectorAll('input,select,textarea,button'))control.disabled=locked;
     }
-    $('dialog-check').onclick=async()=>{
-        if(!pending?.proof)return;
+    async function finishRejected(error) {
+        // Encerrar no servidor antes de permitir outro identificador.
+        const result=await post('/recuperacao/'+pending.id+'/encerrar',{});
+        if(result.estado==='confirmada'){pending=null;dialog.close();status.textContent='Operação já registrada.';await render(true);return;}
+        if(pending.recovered){
+            pending=null;dialog.close();submit.type='submit';submit.onclick=null;
+            status.textContent=explain(error)+' Crie uma operação corrigida.';await render(true);return;
+        }
+        pending=null; lockForm(false); submit.textContent='Confirmar';
+        $('dialog-check').hidden=true;
+        $('dialog-status').textContent=explain(error)+' Corrija os campos ou feche o formulário.';
+    }
+    async function acknowledge(id) {
+        try { await post('/recuperacao/'+id+'/confirmar-leitura',{}); } catch {}
+    }
+    async function sendPending() {
+        if(!pending || busy)return;
+        lockForm(true); $('dialog-status').textContent='Enviando…';
         try {
-            await api('/operacoes/'+pending.proof.id);
-            pending=null;dialog.close();status.textContent='Operação localizada.';await render(true);
-        } catch { $('dialog-status').textContent='Operação ainda não localizada ou consulta indisponível. Repita com a mesma prova.'; }
-    };
+            if(!pending.prepared) {
+                await post('/recuperacao/preparar',{id:pending.id,tipo:pending.type,dados:pending.body});
+                pending.prepared=true;
+            }
+            await post('/recuperacao/'+pending.id+'/retomar',{reautorizar:false});
+            await acknowledge(pending.id);
+            pending=null;dialog.close();status.textContent='Operação registrada.';await render(true);
+        } catch(e) {
+            if(definitive(e)) {
+                try {
+                    if(pending.prepared) await finishRejected(e);
+                    else {pending=null;lockForm(false);$('dialog-status').textContent=explain(e);}
+                    return;
+                } catch { /* Resultado do encerramento desconhecido. */ }
+            }
+            $('dialog-status').textContent=explain(e)+' Consulte ou repita a mesma operação.';
+            $('dialog-check').hidden=false; submit.textContent='Repetir mesma operação';
+            for(const control of fields.querySelectorAll('input,select,textarea,button'))control.disabled=true;
+        } finally {busy=false;submit.disabled=false;$('dialog-cancel').disabled=false;$('dialog-check').disabled=false;}
+    }
+    async function inspectPending() {
+        if(!pending || busy)return;
+        lockForm(true);
+        try {
+            const r=await api('/recuperacao/'+pending.id);
+            if(r.estado==='confirmada'){await acknowledge(pending.id);pending=null;dialog.close();status.textContent='Operação localizada.';await render(true);return;}
+            $('dialog-status').textContent='Estado: '+r.estado+'. '+(r.estado==='expirada'?'Encerre antes de criar outra operação.':'Repita com o mesmo identificador.');
+        } catch(e){$('dialog-status').textContent=explain(e)+' Não crie outra operação.';}
+        finally{lockForm(false);if(pending)for(const control of fields.querySelectorAll('input,select,textarea,button'))control.disabled=true;}
+    }
+    $('dialog-check').onclick=inspectPending;
     form.addEventListener('submit',async e=>{
         e.preventDefault();
+        if(busy)return;
         if(!pending) {
-            try { pending=currentCommand(); } catch(err){$('dialog-status').textContent=err.message;return;}
+            try { pending={...currentCommand(),id:crypto.randomUUID(),prepared:false}; }
+            catch(err){$('dialog-status').textContent=err.message;return;}
         }
         await sendPending();
     });
-    function closeCommand(){
-        if(pending?.proof && !confirm('A operação pode ter sido recebida. Consulte seu estado antes de abandonar. Fechar?'))return;
-        if(pending?.proof) {status.textContent='Operação pendente de verificação: '+pending.proof.id;return;}
-        pending=null;dialog.close();
+    async function closeCommand(){
+        if(busy)return;
+        if(pending){
+            if(!confirm('Encerrar esta tentativa? O servidor verificará se ela já foi registrada.'))return;
+            lockForm(true);
+            try{
+                const r=await post('/recuperacao/'+pending.id+'/encerrar',{});
+                if(r.estado==='confirmada')await acknowledge(pending.id);
+                status.textContent=r.estado==='confirmada'?'Operação já registrada.':'Tentativa encerrada.';
+            }catch(e){
+                // Sem preparação confirmada, nenhuma execução foi solicitada.
+                if(!(e.status===404 && !pending.prepared)){
+                    $('dialog-status').textContent=explain(e)+' Encerramento não confirmado.';return;
+                }
+            }finally{lockForm(false);}
+        }
+        pending=null;dialog.close();await render(true);
     }
     $('dialog-cancel').onclick=closeCommand;
     dialog.addEventListener('cancel',e=>{e.preventDefault();$('dialog-cancel').click();});
@@ -164,9 +254,11 @@
         f.onsubmit=e=>{e.preventDefault();if(x.value>y.value){status.textContent='Período inválido.';return;}
             period={inicio:x.value,fim:y.value};onApply();};return f;
     }
-    async function overview(target) {
+    async function overview(target,n) {
+        const currentTab=tab, currentPeriod={...period};
         target.append(periodForm(()=>render(true)));
-        const data=await api('/resumo'+query({...period,corte:cut}));
+        const data=await api('/resumo'+query({...currentPeriod,corte:cut}));
+        if(n!==generation)return;
         cut=data.corte;
         const names={receitas_previstas:'Receitas previstas',despesas_previstas:'Despesas previstas',a_receber:'A receber',
             a_pagar:'A pagar',vencidas:'Saldo vencido',receitas_recebidas:'Receitas recebidas',despesas_pagas:'Despesas pagas'};
@@ -182,12 +274,13 @@
         if(!entries.length)target.append(el('p','Sem movimentos no período.'));
         for(const [key,v] of entries)target.append(el('p',(labels[key]||key)+' · '+money(v)));
         target.append(el('small','Corte transacional '+data.corte));
-        if(tab==='relatorios'){
-            const page=await api('/movimentos'+query({...period,corte:cut,limite:25,apos:cursor}));
+        if(currentTab==='relatorios'){
+            const page=await api('/movimentos'+query({...currentPeriod,corte:cut,limite:25,apos:cursor}));
+            if(n!==generation)return;
             target.append(el('h3','Movimentações do período'));
             if(!page.movimentos.length)target.append(el('p','Sem movimentos no período.'));
             for(const m of page.movimentos)target.append(el('div',m.tipo+' · '+m.direcao+' · '+money(m.valor_centavos)+' · '+dateLabel(m.data_local),'finance-row'));
-            paging(target,page.proximo_apos);
+            paging(target,page.proximo_apos,n);
         }
     }
     async function history(o) {
@@ -206,6 +299,7 @@
             after=r.proximo_apos;if(after)fields.append(more);
         }
         const more=button('Mais eventos',()=>page().catch(e=>{$('dialog-status').textContent=e.message;}));
+        submit.type='submit';submit.onclick=null;
         fields.replaceChildren();$('dialog-status').textContent='';submit.hidden=true;$('dialog-check').hidden=true;dialog.showModal();
         try {await page();}catch(e){$('dialog-status').textContent=e.message;}
         $('dialog-cancel').onclick=()=>{dialog.close();submit.hidden=false;};
@@ -223,30 +317,31 @@
         }
         row.append(a);return row;
     }
-    async function obligations(target) {
+    async function obligations(target,n) {
         target.append(actions(button(tab==='receber'?'Nova receita':'Nova despesa',()=>create(tab))));
         const filter=el('select');filter.setAttribute('aria-label','Estado');
         for(const [k,v] of [['','Todos os estados'],...Object.entries(states)]){const o=el('option',v);o.value=k;filter.append(o);}
         const selected=window.financeFilter||'';filter.value=selected;
         filter.onchange=()=>{window.financeFilter=filter.value;render(true);};target.append(filter);
         const r=await api('/obrigacoes'+query({natureza:tab,estado:selected,limite:25,apos:cursor,corte:cut}));
+        if(n!==generation)return;
         cut=r.corte;
         if(!r.obrigacoes.length)target.append(el('p','Nenhuma obrigação encontrada.'));
         for(const o of r.obrigacoes)target.append(obligationRow(o));
-        paging(target,r.proximo_apos);
+        paging(target,r.proximo_apos,n);
     }
-    function paging(target,next) {
+    function paging(target,next,n) {
         const a=actions();
-        if(stack.length)a.append(button('Anterior',()=>{cursor=stack.pop();render();}));
-        if(next)a.append(button('Próxima página',()=>{stack.push(cursor);cursor=next;render();}));
+        if(stack.length)a.append(button('Anterior',()=>{if(n!==generation)return;cursor=stack.pop();render();}));
+        if(next)a.append(button('Próxima página',()=>{if(n!==generation)return;stack.push(cursor);cursor=next;render();}));
         target.append(a);
     }
-    async function movements(target){
-        const r=await api('/movimentos'+query({limite:25,apos:cursor,corte:cut}));cut=r.corte;
+    async function movements(target,n){
+        const r=await api('/movimentos'+query({limite:25,apos:cursor,corte:cut}));if(n!==generation)return;cut=r.corte;
         if(!r.movimentos.length)target.append(el('p','Nenhuma movimentação.'));
         for(const m of r.movimentos)target.append(el('div',m.tipo+' · '+m.direcao+' · '+money(m.valor_centavos)+' · '+
             (labels[m.modalidade_cartao?'cartao_'+m.modalidade_cartao:m.meio]||m.meio)+' · '+dateLabel(m.data_local),'finance-row'));
-        paging(target,r.proximo_apos);
+        paging(target,r.proximo_apos,n);
     }
     function simulate(target) {
         target.append(el('p','Simulação local e temporária. Nenhum dinheiro é movimentado e nenhuma baixa é criada.'));
@@ -265,14 +360,66 @@
                 }));
         }
     }
+    async function recoveryTab(target,n){
+        target.append(el('h2','Operações pendentes'),el('p','Somente operações do titular neste consultório. Uma nova sessão exige confirmação explícita.'));
+        const r=await api('/recuperacao'+query({apos:cursor}));
+        if(n!==generation)return;
+        if(!r.operacoes.length)target.append(el('p','Nenhuma operação pendente.'));
+        for(const item of r.operacoes){
+            const row=el('div',item.tipo+' · '+item.id+' · '+item.estado,'finance-row');
+            row.append(actions(button('Revisar',()=>reviewRecovery(item.id))));target.append(row);
+        }
+        paging(target,r.proximo_apos,n);
+    }
+    async function reviewRecovery(id){
+        if(busy||pending||dialog.open)return;
+        busy=true;
+        try{
+            const r=await api('/recuperacao/'+id);
+            if(dialog.open)return;
+            fields.replaceChildren(el('p',r.tipo+' · '+id+' · '+r.estado));
+            if(r.resumo.valor_centavos)fields.append(el('p','Valor '+money(r.resumo.valor_centavos)));
+            if(r.resumo.id)fields.append(el('p','Referência #'+r.resumo.id));
+            if(r.resumo.meio)fields.append(el('p','Meio '+(labels[r.resumo.meio]||r.resumo.meio)));
+            $('dialog-title').textContent='Revisar operação';
+            $('dialog-status').textContent=r.outra_sessao?'Esta operação foi preparada em outra sessão.':'';
+            $('dialog-check').hidden=true;submit.hidden=false;submit.textContent=r.estado==='confirmada'?'Reconhecer registro':'Retomar mesma operação';
+            $('dialog-cancel').disabled=false;
+            pending={id,prepared:true,recovered:true};
+            $('dialog-cancel').onclick=closeCommand;
+            currentCommand=null;
+            submit.type='button';
+            submit.onclick=async()=>{
+                if(busy||!pending)return;
+                if(r.estado!=='confirmada'&&r.outra_sessao&&!confirm('Reautorizar esta operação na sessão atual?'))return;
+                lockForm(true);
+                try{
+                    if(r.estado==='confirmada')await acknowledge(id);
+                    else {
+                        await post('/recuperacao/'+id+'/retomar',{reautorizar:r.outra_sessao});
+                        await acknowledge(id);
+                    }
+                    await acknowledge(pending.id);
+            pending=null;dialog.close();status.textContent='Operação registrada.';await render(true);
+                }catch(e){
+                    if(definitive(e)){
+                        try{await finishRejected(e);return;}catch{}
+                    }
+                    $('dialog-status').textContent=explain(e)+' Consulte o estado antes de tentar novamente.';
+                }finally{lockForm(false);}
+            };
+            dialog.showModal();
+        }catch(e){status.textContent=explain(e);}finally{busy=false;}
+    }
     async function render(reset=false){
         if(reset){cut=null;cursor=null;stack=[];}
         const n=++generation, target=el('div');root.replaceChildren(el('p','Carregando…'));
         document.querySelectorAll('[data-tab]').forEach(b=>b.setAttribute('aria-current',b.dataset.tab===tab?'page':'false'));
         try{
-            if(tab==='overview'||tab==='relatorios')await overview(target);
-            else if(tab==='receber'||tab==='pagar')await obligations(target);
-            else if(tab==='movimentos')await movements(target);
+            if(tab==='overview'||tab==='relatorios')await overview(target,n);
+            else if(tab==='receber'||tab==='pagar')await obligations(target,n);
+            else if(tab==='movimentos')await movements(target,n);
+            else if(tab==='pendentes')await recoveryTab(target,n);
             else simulate(target);
             if(n===generation)root.replaceChildren(target);
         }catch(e){if(n===generation)root.replaceChildren(el('p',e.message),button('Tentar novamente',()=>render(true)));}
