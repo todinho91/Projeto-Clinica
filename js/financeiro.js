@@ -200,8 +200,7 @@
         // Encerrar no servidor antes de permitir outro identificador.
         const result=await post('/recuperacao/'+pending.id+'/encerrar',{});
         if(result.estado==='confirmada'){
-            await acknowledge(pending.id);pending=null;dialog.close();status.textContent='Operação já registrada.';
-            await refreshRecoveryGate();await render(true);return;
+            pending.confirmed=true;await showConfirmed(pending.id);return;
         }
         if(pending.recovered){
             pending=null;dialog.close();submit.type='submit';submit.onclick=null;
@@ -212,20 +211,61 @@
         $('dialog-check').hidden=true;
         $('dialog-status').textContent=explain(error)+' Corrija os campos ou feche o formulário.';
     }
-    async function acknowledge(id) {
-        try { await post('/recuperacao/'+id+'/confirmar-leitura',{}); } catch {}
+    function recoveryDetails(r) {
+        fields.replaceChildren(el('p',r.tipo+' · '+r.id+' · '+r.estado));
+        const names={id:'Referência',versao:'Versão',valor_centavos:'Valor',meio:'Meio',
+            modalidade_cartao:'Modalidade',competencia:'Competência',natureza:'Natureza',descricao:'Descrição',
+            vencimento:'Vencimento',local_id:'Local',consulta_id:'Consulta',motivo:'Motivo',
+            efetivado_em:'Efetivação',confirmacao:'Devolução confirmada',substituta:'Substituta'};
+        function details(object,parent) {
+            for(const [key,v] of Object.entries(object||{})){
+                if(v==null)continue;
+                if(typeof v==='object'){const group=el('div',names[key]||key);details(v,group);parent.append(group);}
+                else parent.append(el('p',(names[key]||key)+' · '+(key==='valor_centavos'?money(v):
+                    ['meio','modalidade_cartao'].includes(key)?labels[v]||v:String(v))));
+            }
+        }
+        details(r.resumo,fields);
+    }
+    async function showConfirmed(id,record=null) {
+        const r=record||await api('/recuperacao/'+id);
+        if(r.estado!=='confirmada')throw Error('Resultado confirmado ainda indisponível.');
+        pending={id,prepared:true,recovered:true,confirmed:true};
+        recoveryDetails(r);
+        fields.prepend(el('p','Resultado confirmado pelo servidor. Confira os dados antes de reconhecer.'));
+        for(const e of r.resultado?.eventos||[])fields.append(el('p',
+            'Evento '+e.tipo+' · Sequência '+e.sequencia+
+            (e.obrigacao_id?' · Obrigação #'+e.obrigacao_id:'')+(e.movimento_id?' · Movimento #'+e.movimento_id:'')));
+        $('dialog-title').textContent='Resultado da operação';
+        $('dialog-status').textContent='O registro permanece pendente de reconhecimento.';
+        $('dialog-check').hidden=true;submit.hidden=false;submit.type='button';submit.textContent='Reconhecer registro';
+        $('dialog-cancel').onclick=closeCommand;
+        submit.onclick=async()=>{
+            if(busy||!pending||pending.id!==id)return;
+            lockForm(true);
+            try{
+                await post('/recuperacao/'+id+'/confirmar-leitura',{});
+                pending=null;dialog.close();submit.onclick=null;submit.type='submit';
+                status.textContent='Reconhecimento registrado.';
+                await refreshRecoveryGate();await render(true);
+            }catch(e){
+                $('dialog-status').textContent='Não foi possível confirmar o reconhecimento. O resultado financeiro permanece registrado. Tente reconhecer novamente.';
+            }finally{lockForm(false);}
+        };
+        if(!dialog.open)dialog.showModal();
     }
     async function sendPending() {
         if(!pending || busy)return;
         lockForm(true); $('dialog-status').textContent='Enviando…';
         try {
+            if(pending.confirmed){await showConfirmed(pending.id);return;}
             if(!pending.prepared) {
                 await post('/recuperacao/preparar',{id:pending.id,tipo:pending.type,dados:pending.body});
                 pending.prepared=true;
             }
             await post('/recuperacao/'+pending.id+'/retomar',{reautorizar:false});
-            await acknowledge(pending.id);
-            pending=null;dialog.close();status.textContent='Operação registrada.';await refreshRecoveryGate();await render(true);
+            pending.confirmed=true;
+            await showConfirmed(pending.id);
         } catch(e) {
             if(e.code==='RECUPERACAO_PENDENTE' && !pending.prepared){
                 pending=null;dialog.close();status.textContent='Resolva a operação anterior antes de continuar.';
@@ -239,7 +279,7 @@
                 } catch { /* Resultado do encerramento desconhecido. */ }
             }
             $('dialog-status').textContent=explain(e)+' Consulte ou repita a mesma operação.';
-            $('dialog-check').hidden=false; submit.textContent='Repetir mesma operação';
+            $('dialog-check').hidden=false; submit.textContent=pending?.confirmed?'Exibir resultado':'Repetir mesma operação';
             for(const control of fields.querySelectorAll('input,select,textarea,button'))control.disabled=true;
         } finally {busy=false;submit.disabled=false;$('dialog-cancel').disabled=false;$('dialog-check').disabled=false;}
     }
@@ -248,7 +288,7 @@
         lockForm(true);
         try {
             const r=await api('/recuperacao/'+pending.id);
-            if(r.estado==='confirmada'){await acknowledge(pending.id);pending=null;dialog.close();status.textContent='Operação localizada.';await refreshRecoveryGate();await render(true);return;}
+            if(r.estado==='confirmada'){pending.confirmed=true;await showConfirmed(pending.id,r);return;}
             $('dialog-status').textContent='Estado: '+r.estado+'. '+(r.estado==='expirada'?'Encerre antes de criar outra operação.':'Repita com o mesmo identificador.');
         } catch(e){$('dialog-status').textContent=explain(e)+' Não crie outra operação.';}
         finally{lockForm(false);if(pending)for(const control of fields.querySelectorAll('input,select,textarea,button'))control.disabled=true;}
@@ -265,13 +305,18 @@
     });
     async function closeCommand(){
         if(busy)return;
+        if(pending?.confirmed){
+            pending=null;dialog.close();submit.onclick=null;submit.type='submit';
+            status.textContent='Resultado não reconhecido. Consulte as pendências.';
+            await refreshRecoveryGate();await render(true);return;
+        }
         if(pending){
             if(!confirm('Encerrar esta tentativa? O servidor verificará se ela já foi registrada.'))return;
             lockForm(true);
             try{
                 const r=await post('/recuperacao/'+pending.id+'/encerrar',{});
-                if(r.estado==='confirmada')await acknowledge(pending.id);
-                status.textContent=r.estado==='confirmada'?'Operação já registrada.':'Tentativa encerrada.';
+                if(r.estado==='confirmada'){pending.confirmed=true;await showConfirmed(pending.id);return;}
+                status.textContent='Tentativa encerrada.';
             }catch(e){
                 // Sem preparação confirmada, nenhuma execução foi solicitada.
                 if(!(e.status===404 && !pending.prepared)){
@@ -413,20 +458,8 @@
         try{
             const r=await api('/recuperacao/'+id);
             if(dialog.open)return;
-            fields.replaceChildren(el('p',r.tipo+' · '+id+' · '+r.estado));
-            const names={id:'Referência',versao:'Versão',valor_centavos:'Valor',meio:'Meio',
-                modalidade_cartao:'Modalidade',competencia:'Competência',natureza:'Natureza',descricao:'Descrição',
-                vencimento:'Vencimento',local_id:'Local',consulta_id:'Consulta',motivo:'Motivo',
-                efetivado_em:'Efetivação',confirmacao:'Devolução confirmada',substituta:'Substituta'};
-            function details(object,parent) {
-                for(const [key,v] of Object.entries(object||{})){
-                    if(v==null)continue;
-                    if(typeof v==='object'){const group=el('div',names[key]||key);details(v,group);parent.append(group);}
-                    else parent.append(el('p',(names[key]||key)+' · '+(key==='valor_centavos'?money(v):
-                        ['meio','modalidade_cartao'].includes(key)?labels[v]||v:String(v))));
-                }
-            }
-            details(r.resumo,fields);
+            if(r.estado==='confirmada'){await showConfirmed(id,r);return;}
+            recoveryDetails(r);
             fields.append(el('p','Comprovante válido até '+new Date(r.expira_em).toLocaleString('pt-BR')));
             $('dialog-title').textContent='Revisar operação';
             $('dialog-status').textContent=r.outra_sessao?'Esta operação foi preparada em outra sessão.':'';
@@ -439,17 +472,17 @@
             submit.type='button';
             submit.onclick=async()=>{
                 if(busy||!pending)return;
+                if(pending.confirmed){
+                    try{await showConfirmed(id);}catch(e){$('dialog-status').textContent=explain(e);}
+                    return;
+                }
                 if(r.estado==='expirada'){await closeCommand();return;}
                 if(r.estado!=='confirmada'&&r.outra_sessao&&!confirm('Reautorizar esta operação na sessão atual?'))return;
                 lockForm(true);
                 try{
-                    if(r.estado==='confirmada')await acknowledge(id);
-                    else {
-                        await post('/recuperacao/'+id+'/retomar',{reautorizar:r.outra_sessao});
-                        await acknowledge(id);
-                    }
-                    pending=null;dialog.close();status.textContent='Operação registrada.';
-                    await refreshRecoveryGate();await render(true);
+                    await post('/recuperacao/'+id+'/retomar',{reautorizar:r.outra_sessao});
+                    pending.confirmed=true;
+                    await showConfirmed(id);
                 }catch(e){
                     if(definitive(e)){
                         try{await finishRejected(e);return;}catch{}

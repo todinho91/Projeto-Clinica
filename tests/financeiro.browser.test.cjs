@@ -57,6 +57,12 @@ test('financeiro sintético em Chromium desktop e móvel', { skip: !playwright, 
                 if(p==='/recuperacao/preparar'){
                     const data=req.postDataJSON(); prepared.set(data.id,data); return json({id:data.id});
                 }
+                const detail=/^\/recuperacao\/([^/]+)$/.exec(p);
+                if(detail){
+                    const data=prepared.get(detail[1]);
+                    return json({id:detail[1],tipo:data.tipo,resumo:data.dados,estado:'confirmada',
+                        expira_em:new Date().toISOString(),resultado:{eventos:[]}});
+                }
                 const match=/^\/recuperacao\/([^/]+)\/(retomar|encerrar|confirmar-leitura)$/.exec(p);
                 if(match){
                     const [,id,action]=match, data=prepared.get(id);
@@ -88,6 +94,7 @@ test('financeiro sintético em Chromium desktop e móvel', { skip: !playwright, 
             await page.getByLabel('Valor em reais').fill('100,00');
             await page.getByRole('button',{name:'Confirmar'}).click();
             await page.getByRole('button',{name:'Repetir mesma operação'}).click();
+            await page.getByRole('button',{name:'Reconhecer registro'}).click();
             await page.getByText('Receita sintética',{exact:true}).waitFor();
             assert.equal(executions[0].key,executions[1].key);
             assert.deepEqual(executions[0].body,executions[1].body);
@@ -98,18 +105,21 @@ test('financeiro sintético em Chromium desktop e móvel', { skip: !playwright, 
             await page.getByLabel('Valor em reais').fill('25,00');
             await page.getByLabel('Meio',{exact:true}).selectOption('credito');
             await page.getByRole('button',{name:'Confirmar'}).click();
+            await page.getByRole('button',{name:'Reconhecer registro'}).click();
             await page.getByText(/Parcial ·/).waitFor();
             assert.equal(executions.at(-1).body.dados.modalidade_cartao,'credito');
             await page.getByRole('button',{name:'Registrar baixa'}).click();
             await page.getByLabel('Valor em reais').fill('25,00');
             await page.getByLabel('Meio',{exact:true}).selectOption('debito');
             await page.getByRole('button',{name:'Confirmar'}).click();
+            await page.getByRole('button',{name:'Reconhecer registro'}).click();
             await page.getByRole('dialog').waitFor({state:'hidden'});
             assert.equal(executions.at(-1).body.dados.modalidade_cartao,'debito');
             await page.getByRole('button',{name:'Registrar baixa'}).click();
             await page.getByLabel('Valor em reais').fill('10,00');
             await page.getByLabel('Meio',{exact:true}).selectOption('pix');
             await page.getByRole('button',{name:'Confirmar'}).click();
+            await page.getByRole('button',{name:'Reconhecer registro'}).click();
             await page.getByRole('dialog').waitFor({state:'hidden'});
             assert.equal(executions.at(-1).body.dados.meio,'pix');
             await page.getByRole('button',{name:'Relatórios básicos'}).click();

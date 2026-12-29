@@ -51,7 +51,16 @@ test('homologação integrada B3 com API e MySQL descartáveis',{
             await page.getByText('Receitas previstas',{exact:false}).waitFor();
             const click=name=>page.getByRole('button',{name,exact:true}).click();
             const label=name=>page.getByLabel(name,{exact:true});
-            const confirm=async()=>{await click('Confirmar');await page.getByRole('dialog').waitFor({state:'hidden'});};
+            let ackRequests=0;
+            page.on('request',r=>{if(r.method()==='POST'&&r.url().endsWith('/confirmar-leitura'))ackRequests++;});
+            const confirm=async()=>{
+                const before=ackRequests;
+                await click('Confirmar');
+                await page.getByRole('heading',{name:'Resultado da operação'}).waitFor();
+                assert.equal(ackRequests,before,'Reconhecimento não pode ocorrer antes da ação explícita');
+                await click('Reconhecer registro');
+                await page.getByRole('dialog').waitFor({state:'hidden'});
+            };
             await page.screenshot({path:path.join(output,'integrado-visao-'+viewport.width+'.png'),fullPage:true});
             await click('Contas a receber');await click('Nova receita');
             await label('Descrição').fill('Receita integrada '+viewport.width);
@@ -134,8 +143,38 @@ test('homologação integrada B3 com API e MySQL descartáveis',{
             assert.equal(moves.movimentos.filter(m=>m.obrigacao_id===original.id&&m.tipo==='baixa').length,1);
             await click('Revisar pendências');
             await page.getByRole('button',{name:'Revisar',exact:true}).first().click();
+            await page.getByRole('heading',{name:'Resultado da operação'}).waitFor();
+            await page.getByText('Valor · R$ 25,00',{exact:true}).waitFor();
+            const outstanding=await (await context.request.get(api+'/recuperacao',{headers})).json();
+            const confirmed=outstanding.operacoes.find(o=>o.estado==='confirmada');
+            assert.ok(confirmed);
+            const detail=await (await context.request.get(api+'/recuperacao/'+confirmed.id,{headers})).json();
+            assert.equal(detail.reconhecida,false);
+            assert.equal(detail.resumo.valor_centavos,'2500');
+            const stillBlocked=await context.request.post(api+'/recuperacao/preparar',{headers,data:{
+                id:randomUUID(),tipo:'criar',dados:{natureza:'pagar',descricao:'Bloqueada',
+                    valor_centavos:'100',competencia:new Date().toISOString().slice(0,10)}}});
+            assert.equal(stillBlocked.status(),409);
+            await click('Fechar');
+            await page.getByRole('button',{name:'Revisar pendências'}).waitFor();
+            await click('Revisar pendências');
+            await page.getByRole('button',{name:'Revisar',exact:true}).first().click();
+            await page.getByRole('heading',{name:'Resultado da operação'}).waitFor();
+            await page.screenshot({path:path.join(output,'integrado-resultado-'+viewport.width+'.png'),fullPage:true});
+            let acknowledgements=0;
+            await page.route('**/recuperacao/*/confirmar-leitura',async route=>{
+                acknowledgements++;
+                if(acknowledgements===1){
+                    const response=await route.fetch();assert.equal(response.status(),200);
+                    return route.abort('failed');
+                }
+                return route.continue();
+            });
+            await click('Reconhecer registro');
+            await page.getByText(/Não foi possível confirmar o reconhecimento/).waitFor();
             await click('Reconhecer registro');
             await page.getByRole('dialog').waitFor({state:'hidden'});
+            assert.equal(acknowledgements,2);
             await click('Contas a receber');
             await obligation.getByText(/Saldo R\$ 75,00/).waitFor();
             await obligation.getByRole('button',{name:'Registrar baixa'}).click();
@@ -163,6 +202,8 @@ test('homologação integrada B3 com API e MySQL descartáveis',{
                 await next.getByText('Descrição · Reautorização sintética').waitFor();
                 next.once('dialog',d=>d.accept());
                 await next.getByRole('button',{name:'Retomar mesma operação'}).click();
+                await next.getByRole('heading',{name:'Resultado da operação'}).waitFor();
+                await next.getByRole('button',{name:'Reconhecer registro'}).click();
                 await next.getByRole('dialog').waitFor({state:'hidden'});
                 await renewed.close();
                 // Revogação real exclusivamente no schema descartável criado pelo script.

@@ -553,8 +553,10 @@ async function recoveryStatus(pool, auth, id, secret) {
         const row = await recoveryRow(c,ctx,auth,id,secret);
         if (!row) V.fail(404, 'OPERACAO_NAO_ENCONTRADA');
         const resumo = normalize(row.payload.type,row.payload.body);
+        const resultado=row.done?await operationResult(c,ctx.clinic,id,true):null;
+        const [[ack]]=await c.execute("SELECT id FROM auditoria WHERE clinica_id=? AND request_id=?",[ctx.clinic,'fin-ack:'+id]);
         return { id, tipo:row.payload.type, expira_em:row.payload.proof.expira_em, outra_sessao:row.otherSession, resumo,
-            estado:row.done?'confirmada':row.closed?'encerrada':Date.now()>=Date.parse(row.payload.proof.expira_em)?'expirada':'pendente' };
+            resultado, reconhecida:Boolean(ack), estado:row.done?'confirmada':row.closed?'encerrada':Date.now()>=Date.parse(row.payload.proof.expira_em)?'expirada':'pendente' };
     });
 }
 async function recoveryList(pool, auth, secret, after = '0') {

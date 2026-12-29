@@ -37,3 +37,11 @@ O titular pode revisar os dados, reautorizar em outra sessão, reconhecer a conf
 A validação integrada cobre perda de resposta após baixa parcial, recarga, duas abas, tentativa direta na API, reconhecimento, saldo e novo recebimento. A suíte MySQL cobre disputa entre preparação, encerramento e retomada. O teste de navegador também verifica nova sessão e revogação no banco descartável.
 
 Os riscos de duração dos bloqueios, crescimento da auditoria, retenção e rotação de chaves permanecem. Definir políticas antes de produção. A API segue restrita ao ambiente sintético.
+
+## 56-FIN-B3-R3 — Reconhecimento explícito
+
+A interface apresenta o resultado confirmado, valores e referências antes de oferecer Reconhecer registro. Consultar, retomar, encerrar ou receber uma resposta de execução não reconhece automaticamente a operação. Fechar a visualização mantém a pendência no servidor.
+
+O reconhecimento é idempotente. Se a resposta se perder após o registro, a interface informa a falha e permite repetir o reconhecimento. A recarga continua segura porque a ação explícita já ocorreu. Operações ainda não reconhecidas mantêm o bloqueio transacional.
+
+Os testes integrados exercitam a perda de resposta da execução e do reconhecimento, a consulta em outra aba e o saldo após duas baixas legítimas. Persistem os riscos de latência dos bloqueios, crescimento da auditoria, retenção e rotação das chaves.
