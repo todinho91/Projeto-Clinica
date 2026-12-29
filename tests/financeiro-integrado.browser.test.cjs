@@ -33,6 +33,14 @@ test('homologação integrada B3 com API e MySQL descartáveis',{
             await page.locator('#clinica-select option[value]').first().waitFor({state:'attached'});
             await page.locator('#clinic-form button[type=submit]').click();
             await page.waitForURL('**/consultorio.html');
+            const capability=await page.evaluate(async()=>{
+                const r=await fetch('http://localhost:3000/api/financeiro/v1/capacidade',{
+                    headers:{Authorization:'Bearer '+sessionStorage.getItem('vitalis.clinicToken')}});
+                return {status:r.status,body:await r.json()};
+            });
+            assert.equal(capability.status,200,JSON.stringify(capability));
+            await page.waitForFunction(()=>!document.querySelector('#finance-nav').hidden);
+            if(viewport.width<992)await page.getByRole('button',{name:'Abrir menu'}).click();
             await page.getByRole('link',{name:'Financeiro'}).click();
             await page.getByText('Receitas previstas',{exact:false}).waitFor();
             const click=name=>page.getByRole('button',{name,exact:true}).click();
