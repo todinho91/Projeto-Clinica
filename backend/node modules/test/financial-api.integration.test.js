@@ -45,14 +45,25 @@ test('API financeira em MySQL 8 descartável', { skip: process.env.FINANCE_API_T
         pool = require('../config/database');
         server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
         const base = 'http://127.0.0.1:' + server.address().port + '/api/financeiro/v1';
-        const token = f => auth.clinicToken(f.user, f.clinic, 1, 1);
+        const tokens=new Map();
+        const token = f => {
+            const key=f.clinic+':'+f.user;
+            if(!tokens.has(key))tokens.set(key,auth.clinicToken(f.user,f.clinic,1,1));
+            return tokens.get(key);
+        };
         async function request(f, method, route, data, key, proof) {
             const res = await fetch(base + route, { method, headers: {
                 Authorization: 'Bearer ' + token(f), 'Content-Type': 'application/json',
                 ...(key ? { 'Idempotency-Key': key } : {}),
                 ...(proof ? { 'Operation-Proof': proof } : {})
             }, ...(data ? { body: JSON.stringify(data) } : {}) });
-            return { status: res.status, body: await res.json() };
+            const body=await res.json();
+            if(res.status===200 && method==='POST' && (route==='/obrigacoes' || /^\/operacoes\/[^/]+\/executar$/.test(route))) {
+                const ack=await fetch(base+'/recuperacao/'+body.id+'/confirmar-leitura',{method:'POST',
+                    headers:{Authorization:'Bearer '+token(f),'Content-Type':'application/json'},body:'{}'});
+                assert.equal(ack.status,200);
+            }
+            return { status:res.status,body };
         }
         async function prepare(f, tipo) {
             const r = await request(f, 'POST', '/operacoes/preparar', { tipo });

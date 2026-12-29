@@ -199,6 +199,8 @@ async function execute(pool, auth, type, body, proof, key, signingKey, recovery 
         if (recovery) {
             const prep = await recoveryRow(c, ctx, auth, token.id, signingKey);
             if (!prep || prep.closed) V.fail(409, 'OPERACAO_ENCERRADA');
+            if(prep.payload.type!==type || V.hash(normalize(type,prep.payload.body))!==V.hash(b))
+                V.fail(409,'IDEMPOTENCIA_DIVERGENTE');
             if (prep.otherSession && !recovery.reauthorize) V.fail(409, 'REAUTORIZACAO_NECESSARIA');
         }
         const digest = V.hash({ type, body: b });
@@ -507,10 +509,12 @@ async function ensureRecoveryClear(c,ctx,secret,except=null) {
         after=rows[rows.length-1].id;
     }
 }
-async function prepareDurable(pool, auth, type, body, secret, id) {
+async function prepareDurable(pool, auth, type, body, secret, id, suppliedProof=null) {
     requireRecoverySession(auth);
     normalize(type, body);
     return transaction(pool, auth, async (c, ctx) => {
+        const supplied=suppliedProof?V.verifyProof(suppliedProof,ctx,type,secret):null;
+        if(supplied && supplied.id!==id)V.fail(403,'COMPROVANTE_INVALIDO');
         const existing = await recoveryRow(c,ctx,auth,id,secret);
         if (existing) {
             if (existing.otherSession || existing.payload.type !== type || V.hash(existing.payload.body) !== V.hash(body))
@@ -518,12 +522,31 @@ async function prepareDurable(pool, auth, type, body, secret, id) {
             return { id, tipo:type, expira_em:existing.payload.proof.expira_em, estado:existing.done?'confirmada':existing.closed?'encerrada':'pendente' };
         }
         await ensureRecoveryClear(c,ctx,secret);
-        const proof = V.prepareProof(ctx,type,secret,Date.now(),id);
+        if(supplied && Date.now()>=supplied.exp)V.fail(409,'COMPROVANTE_EXPIRADO');
+        const proof = supplied ? {id,comprovante:suppliedProof,expira_em:new Date(supplied.exp).toISOString()} :
+            V.prepareProof(ctx,type,secret,Date.now(),id);
         const cifrado = recoveryCrypto.seal({ type, body, proof, session: auth.sessionId },secret,recoveryScope(ctx,proof.id));
         await c.execute("INSERT INTO auditoria (clinica_id,usuario_id,acao,entidade_tipo,request_id,metadados) VALUES (?,?,'financeiro_preparada','financeiro',?,?)",
             [ctx.clinic,ctx.user,'fin-prep:'+proof.id,JSON.stringify({ cifrado, tipo:type, expira_em:proof.expira_em })]);
         return { id:proof.id, tipo:type, expira_em:proof.expira_em, estado:'pendente' };
     });
+}
+// Os contratos anteriores também registram a tentativa antes de movimentar.
+// A resposta inclui o id para reconhecimento explícito pelo cliente.
+async function executeWithRecovery(pool,auth,type,body,proof,key,secret) {
+    const token=await transaction(pool,auth,(c,ctx)=>V.verifyProof(proof,ctx,type,secret));
+    if(typeof key!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(key))V.fail(400,'CHAVE_INVALIDA');
+    await prepareDurable(pool,auth,type,body,secret,token.id,proof);
+    try {
+        return await execute(pool,auth,type,body,proof,key,secret,{reauthorize:false});
+    } catch(error) {
+        if(error instanceof V.FinanceError && [400,404,409,422].includes(error.status)
+            && !['RECUPERACAO_PENDENTE','CONCORRENCIA_REPETIR_MESMO_ID'].includes(error.code)) {
+            // Uma rejeição definitiva pode ser encerrada. Um commit concorrente é preservado.
+            await closeRecovery(pool,auth,token.id,secret);
+        }
+        throw error;
+    }
 }
 async function recoveryStatus(pool, auth, id, secret) {
     return transaction(pool, auth, async (c, ctx) => {
@@ -581,5 +604,5 @@ async function acknowledge(pool, auth, id, secret) {
         return {estado:'confirmada',id};
     });
 }
-module.exports = { acknowledge, prepare, execute, read, listObligations, ledger, operation, workspace, summary, history,
+module.exports = { executeWithRecovery, acknowledge, prepare, execute, read, listObligations, ledger, operation, workspace, summary, history,
     prepareDurable, recoveryStatus, recoveryList, resume, closeRecovery, TYPES, eventPages };

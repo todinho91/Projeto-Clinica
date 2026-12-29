@@ -60,7 +60,7 @@ function createFinanceRouter(pool) {
     router.get('/operacoes/:id', wrap(req => service.operation(pool, auth(req), req.params.id)));
     router.post('/operacoes/:tipo/executar', wrap(req => {
         V.fields(req.body, ['dados','comprovante']);
-        return service.execute(pool, auth(req), req.params.tipo, req.body.dados, req.body.comprovante,
+        return service.executeWithRecovery(pool, auth(req), req.params.tipo, req.body.dados, req.body.comprovante,
             req.get('Idempotency-Key'), process.env.FINANCE_OPERATION_KEY);
     }));
     // O comprovante é obtido em /operacoes/preparar e enviado no cabeçalho.
@@ -69,7 +69,7 @@ function createFinanceRouter(pool) {
             if (!req.body || Object.hasOwn(req.body, 'id')) V.fail(400, 'CAMPOS_INVALIDOS');
         }
         const dados = parameter ? { ...req.body, id: req.params[parameter] } : req.body;
-        return service.execute(pool, auth(req), type, dados, req.get('Operation-Proof'),
+        return service.executeWithRecovery(pool, auth(req), type, dados, req.get('Operation-Proof'),
             req.get('Idempotency-Key'), process.env.FINANCE_OPERATION_KEY);
     });
     router.post('/obrigacoes', command('criar'));
