@@ -50,7 +50,7 @@
     function showDialog(title, setup, build) {
         if (pending) { status.textContent = 'Existe uma operação sem resposta. Consulte ou repita a mesma operação antes de continuar.'; return; }
         fields.replaceChildren(); $('dialog-title').textContent = title; $('dialog-status').textContent = '';
-        submit.textContent = 'Confirmar'; submit.disabled=false; submit.hidden=false;
+        submit.textContent = 'Confirmar'; submit.disabled=false; submit.hidden=false; $('dialog-check').hidden=true;
         $('dialog-cancel').onclick=closeCommand;
         setup(); currentCommand = build; dialog.showModal();
     }
@@ -69,15 +69,15 @@
             locationField();
             if (kind==='receber') {
                 const consult=input('consulta','Consulta vinculada (opcional)','text','',[['','Sem consulta']],false);
+                let after=null;
                 const more=button('Buscar consultas', async()=>{
                     more.disabled=true;
                     try {
-                        let after=null;
-                        do {
-                            const r=await api('/consultas'+query({apos:after}));
-                            for(const c of r.consultas){const o=el('option','#'+c.id+' · '+c.inicio_utc+' UTC');o.value=c.id;consult.append(o);}
-                            after=r.proximo_apos;
-                        } while(after);
+                        const r=await api('/consultas'+query({apos:after}));
+                        for(const c of r.consultas){const o=el('option','#'+c.id+' · '+c.inicio_utc+' UTC');o.value=c.id;consult.append(o);}
+                        after=r.proximo_apos;
+                        more.textContent=after?'Mais consultas':'Consultas carregadas';
+                        more.disabled=!after;
                     } catch(e){ $('dialog-status').textContent=e.message; more.disabled=false; }
                 });
                 fields.append(more);
@@ -130,11 +130,19 @@
                 headers:{'Idempotency-Key':pending.proof.id}});
             pending=null; dialog.close(); status.textContent='Operação registrada.'; await render(true);
         } catch(e) {
-            $('dialog-status').textContent=e.message+' Se houve falha de comunicação, repita com o mesmo identificador.';
+            $('dialog-status').textContent=e.message+' Se houve falha de comunicação, consulte ou repita com o mesmo identificador.';
+            $('dialog-check').hidden=!pending?.proof;
             submit.textContent='Repetir mesma operação'; submit.disabled=false;
             for(const control of fields.querySelectorAll('input,select,textarea,button'))control.disabled=true;
         }
     }
+    $('dialog-check').onclick=async()=>{
+        if(!pending?.proof)return;
+        try {
+            await api('/operacoes/'+pending.proof.id);
+            pending=null;dialog.close();status.textContent='Operação localizada.';await render(true);
+        } catch { $('dialog-status').textContent='Operação ainda não localizada ou consulta indisponível. Repita com a mesma prova.'; }
+    };
     form.addEventListener('submit',async e=>{
         e.preventDefault();
         if(!pending) {
@@ -198,7 +206,7 @@
             after=r.proximo_apos;if(after)fields.append(more);
         }
         const more=button('Mais eventos',()=>page().catch(e=>{$('dialog-status').textContent=e.message;}));
-        fields.replaceChildren();$('dialog-status').textContent='';submit.hidden=true;dialog.showModal();
+        fields.replaceChildren();$('dialog-status').textContent='';submit.hidden=true;$('dialog-check').hidden=true;dialog.showModal();
         try {await page();}catch(e){$('dialog-status').textContent=e.message;}
         $('dialog-cancel').onclick=()=>{dialog.close();submit.hidden=false;};
     }

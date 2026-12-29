@@ -62,8 +62,8 @@ test('financeiro sintético em Chromium desktop e móvel', { skip: !playwright, 
                         const id=String(obligations.length+1);
                         obligations.push({...d,id,versao:1,estado:'aberta',pago_centavos:'0',saldo_centavos:d.valor_centavos});
                     } else if(p==='/operacoes/baixar/executar'){
-                        const o=obligations.find(o=>o.id===d.id);o.versao++;o.estado='parcial';o.pago_centavos=d.valor_centavos;
-                        o.saldo_centavos=String(BigInt(o.valor_centavos)-BigInt(d.valor_centavos));
+                        const o=obligations.find(o=>o.id===d.id);o.versao++;o.estado='parcial';o.pago_centavos=String(BigInt(o.pago_centavos)+BigInt(d.valor_centavos));
+                        o.saldo_centavos=String(BigInt(o.valor_centavos)-BigInt(o.pago_centavos));
                         moves.push({id:String(moves.length+1),tipo:'baixa',direcao:'entrada',valor_centavos:d.valor_centavos,meio:d.meio,modalidade_cartao:d.modalidade_cartao,data_local:'2026-12-29'});
                     }
                     return json({id:'synthetic'});
@@ -88,6 +88,20 @@ test('financeiro sintético em Chromium desktop e móvel', { skip: !playwright, 
             await page.getByRole('button',{name:'Confirmar'}).click();
             await page.getByText(/Parcial ·/).waitFor();
             assert.equal(executions.at(-1).body.dados.modalidade_cartao,'credito');
+            await page.getByRole('button',{name:'Registrar baixa'}).click();
+            await page.getByLabel('Valor em reais').fill('25,00');
+            await page.getByLabel('Meio',{exact:true}).selectOption('debito');
+            await page.getByRole('button',{name:'Confirmar'}).click();
+            await page.getByRole('dialog').waitFor({state:'hidden'});
+            assert.equal(executions.at(-1).body.dados.modalidade_cartao,'debito');
+            await page.getByRole('button',{name:'Registrar baixa'}).click();
+            await page.getByLabel('Valor em reais').fill('10,00');
+            await page.getByLabel('Meio',{exact:true}).selectOption('pix');
+            await page.getByRole('button',{name:'Confirmar'}).click();
+            await page.getByRole('dialog').waitFor({state:'hidden'});
+            assert.equal(executions.at(-1).body.dados.meio,'pix');
+            await page.getByRole('button',{name:'Relatórios básicos'}).click();
+            await page.getByText('Movimentações do período').waitFor();
             await page.screenshot({path:path.join(output,'financeiro-contas-'+viewport.width+'.png'),fullPage:true});
             await page.getByRole('button',{name:'Cobranças'}).click();
             await page.locator('#finance-content').getByLabel('Valor em reais').fill('10,00');
