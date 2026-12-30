@@ -515,6 +515,12 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/b3-browser" --no-save --package-lock=false playwright@1.56.1 bootstrap@5.3.3 bootstrap-icons@1.11.3
           "$RUNNER_TEMP/b3-browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Prepare approved R3 visual baseline
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin 6114a20aeff5a00ce5cc197d4f24c772499dbd35
+          mkdir -p "$RUNNER_TEMP/vitalis-r3"
+          git archive 6114a20aeff5a00ce5cc197d4f24c772499dbd35 | tar -x -C "$RUNNER_TEMP/vitalis-r3"
       - name: Run complete disposable review script and integrated browser
         shell: bash
         run: |
@@ -541,6 +547,11 @@ jobs:
           FINANCE_CREDENTIALS="$credentials" FINANCE_TEST_DB_PASSWORD=vitalis-ci-root-password \
           FINANCE_SCREENSHOTS="$GITHUB_WORKSPACE/finance-integrado-shots" \
           node --test tests/financeiro-integrado.browser.test.cjs
+          VITALIS_PLAYWRIGHT_MODULE="$RUNNER_TEMP/b3-browser/node_modules/playwright" \
+          VITALIS_BROWSER_ASSETS="$RUNNER_TEMP/b3-browser/node_modules" \
+          FINANCE_CREDENTIALS="$credentials" FINANCE_BEFORE_ROOT="$RUNNER_TEMP/vitalis-r3" \
+          FINANCE_SCREENSHOTS="$GITHUB_WORKSPACE/finance-visual-shots" \
+          node --test tests/financeiro-visual.browser.test.cjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -548,3 +559,18 @@ jobs:
           path: finance-integrado-shots/*.png
           if-no-files-found: warn
           retention-days: 7
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vitalis-financeiro-r4-visual
+          path: finance-visual-shots/*.png
+          if-no-files-found: warn
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vitalis-financeiro-r4-script-log
+          path: ${{ runner.temp }}/b3-script.log
+          if-no-files-found: warn
+          retention-days: 14

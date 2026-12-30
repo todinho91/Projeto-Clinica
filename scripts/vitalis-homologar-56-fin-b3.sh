@@ -18,12 +18,21 @@ dbport=${dbport:-3306}
 export MYSQL_PWD=$dbpass
 mysql_local() { mysql --protocol=TCP -h 127.0.0.1 -P "$dbport" -u "$dbuser" --batch --skip-column-names "$@"; }
 [[ $(mysql_local -e 'SELECT VERSION()') == 8.* ]] || { echo 'Exige MySQL 8.' >&2; exit 1; }
+# CREATE TRIGGER em instalações com binlog pode exigir configuração do servidor.
+binlog=$(mysql_local -e 'SELECT CONCAT(@@GLOBAL.log_bin, ":", @@GLOBAL.log_bin_trust_function_creators)')
+echo "MySQL log_bin:trust_function_creators = $binlog"
+if [[ $binlog == 1:0 ]]; then
+    echo 'Aviso: a migration 021 pode falhar com erro 1419 ao criar triggers.'
+    echo 'Use um MySQL 8 descartável configurado na inicialização com --log-bin-trust-function-creators=1.'
+    echo 'Em servidor compartilhado, consulte o DBA. Registre o valor original antes de qualquer alteração manual e restaure-o depois.'
+fi
 db=vitalis_finance_b2_test
 created=0
-api= web=
+api= web= work=
 cleanup() {
     [[ -z $api ]] || kill "$api" 2>/dev/null || true
     [[ -z $web ]] || kill "$web" 2>/dev/null || true
+    [[ -z $work ]] || rm -f "$work/acesso.txt"
     if [[ $created == 1 ]]; then
         echo "Removendo somente o banco descartável criado por este processo: $db"
         MYSQL_PWD=$dbpass mysql_local -e "DROP DATABASE \`$db\`" || echo "Remova manualmente o banco descartável $db." >&2
@@ -46,8 +55,23 @@ export APP_PUBLIC_ORIGIN=http://127.0.0.1:5500 CORS_ORIGINS=http://127.0.0.1:550
 export VITALIS_FIXTURE_PASSWORD="$(node -p 'require("node:crypto").randomBytes(18).toString("hex")')"
 work=$(mktemp -d "${TMPDIR:-/tmp}/vitalis-fin-b3.XXXXXXXX")
 cd "$repo/backend/node modules"
-npm ci >"$work/npm.log" 2>&1
-npm run db:migrate >"$work/migrations.log" 2>&1
+echo "Logs locais: $work"
+if ! npm ci >"$work/npm.log" 2>&1; then
+    echo "Falha na instalação. Consulte $work/npm.log" >&2
+    tail -n 30 "$work/npm.log" >&2
+    exit 1
+fi
+if ! npm run db:migrate >"$work/migrations.log" 2>&1; then
+    echo "Falha nas migrations. Consulte $work/migrations.log" >&2
+    tail -n 40 "$work/migrations.log" >&2
+    if [[ $binlog == 1:0 ]] || grep -Eqi '1419|SUPER privilege|log_bin_trust_function_creators' "$work/migrations.log"; then
+        echo 'Diagnóstico: verifique log_bin e log_bin_trust_function_creators com o DBA.' >&2
+        echo 'Prefira instância descartável iniciada com --log-bin-trust-function-creators=1.' >&2
+        echo 'Se o DBA optar por alteração temporária, deve registrar e restaurar o valor global original após a homologação.' >&2
+        echo 'O script não altera configurações globais nem concede privilégios.' >&2
+    fi
+    exit 1
+fi
 node <<'NODE'
 const pool=require('./config/database'), bcrypt=require('bcryptjs');
 (async()=>{
@@ -71,11 +95,12 @@ printf 'Titular: titular.b3@example.test\nSecretária: secretaria.b3@example.tes
 unset VITALIS_FIXTURE_PASSWORD
 node server.js >"$work/api.log" 2>&1 & api=$!
 for i in {1..40}; do
-    kill -0 "$api" 2>/dev/null || { echo 'API falhou.' >&2; exit 1; }
+    kill -0 "$api" 2>/dev/null || { echo "API falhou. Consulte $work/api.log" >&2; tail -n 30 "$work/api.log" >&2; exit 1; }
     if curl -s -o /dev/null http://127.0.0.1:3000/api/auth/login; then break; fi
     sleep 1
 done
 python3 -m http.server 5500 --bind 127.0.0.1 --directory "$repo" >"$work/web.log" 2>&1 & web=$!
+kill -0 "$web" 2>/dev/null || { echo "Servidor web falhou. Consulte $work/web.log" >&2; exit 1; }
 echo "Abra http://127.0.0.1:5500/login.html"
 echo "Acessos sintéticos em $work/acesso.txt"
 echo "Ctrl+C encerra os servidores e remove o banco criado."

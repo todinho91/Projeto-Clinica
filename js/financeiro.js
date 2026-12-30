@@ -80,9 +80,36 @@
         if (cls) e.className = cls;
         return e;
     }
-    function button(text, fn) {
-        const b = el('button', text); b.type = 'button'; b.addEventListener('click', fn); return b;
+    const paths={
+        overview:'M3 3h8v8H3z M13 3h8v5h-8z M13 10h8v11h-8z M3 13h8v8H3z',
+        receber:'M3 7h18v12H3z M3 11h18 M7 15h4',
+        pagar:'M4 5h16v14H4z M8 9h8 M8 13h5',
+        movimentos:'M3 8h17l-4-4 M21 16H4l4 4',
+        cobrancas:'M3 6h18v13H3z M3 10h18 M7 15h4',
+        relatorios:'M4 20V4 M4 20h16 M8 16v-5 M13 16V7 M18 16V5',
+        pendentes:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18 M12 7v5l3 2',
+        caixa:'M3 7h18v13H3z M3 7l14-4v4 M16 13h5',
+        pix:'M12 2l5 5-5 5-5-5z M12 12l5 5-5 5-5-5z',
+        card:'M3 5h18v14H3z M3 10h18 M7 15h4',
+        dinheiro:'M3 6h18v12H3z M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6',
+        positive:'M4 17l6-6 4 4 6-9 M15 6h5v5',
+        negative:'M4 7l6 6 4-4 6 9 M15 18h5v-5',
+        clock:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18 M12 7v5l3 2'
+    };
+    function icon(name) {
+        const ns='http://www.w3.org/2000/svg', svg=document.createElementNS(ns,'svg');
+        for(const [k,v] of Object.entries({viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',
+            'stroke-width':'1.8','stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true',class:'finance-icon'}))svg.setAttribute(k,v);
+        const p=document.createElementNS(ns,'path');p.setAttribute('d',paths[name]||paths.clock);svg.append(p);return svg;
     }
+    function button(text, fn) {
+        const b = el('button', text); b.type = 'button'; b.addEventListener('click', fn);
+        if(/^(Nova receita|Nova despesa|Registrar baixa|Reconhecer registro|Retomar mesma operação)$/.test(text))b.classList.add('finance-primary');
+        if(text==='Cancelar')b.classList.add('finance-danger');
+        return b;
+    }
+    document.querySelectorAll('[data-tab]').forEach(b=>b.prepend(icon(b.dataset.tab)));
+    $('dialog-submit').classList.add('finance-primary');
     function actions(...items) { const a = el('div', null, 'finance-actions'); a.append(...items); return a; }
     function money(value) {
         let n = BigInt(value || '0'), sign = n < 0n ? '-' : '';
@@ -335,34 +362,79 @@
         f.onsubmit=e=>{e.preventDefault();if(x.value>y.value){status.textContent='Período inválido.';return;}
             period={inicio:x.value,fim:y.value};onApply();};return f;
     }
+    function badge(text,tone='') {
+        const b=el('span',text,'finance-badge');if(tone)b.dataset.tone=tone;return b;
+    }
+    function empty(text){return el('p',text,'finance-empty');}
+    function barPanel(title,entries) {
+        const panel=el('section',null,'finance-panel');panel.append(el('h3',title));
+        if(!entries.length){panel.append(el('p','Sem movimentos no período.','finance-muted'));return panel;}
+        const magnitude=v=>BigInt(v)<0n?-BigInt(v):BigInt(v);
+        const max=entries.reduce((a,[,v])=>magnitude(v)>a?magnitude(v):a,0n);
+        for(const [name,v,tone] of entries){
+            const row=el('div',null,'finance-bar-row'), track=el('div',null,'finance-bar-track'), fill=el('span',null,'finance-bar-fill');
+            fill.dataset.tone=BigInt(v)<0n?'negative':tone||'';fill.style.width=(max>0n?Number(magnitude(v)*10000n/max)/100:0)+'%';
+            track.setAttribute('aria-hidden','true');track.append(fill);
+            row.append(el('span',name),el('strong',money(v)),track);panel.append(row);
+        }
+        return panel;
+    }
+    function movementRow(m){
+        const row=el('article',null,'finance-row'), head=el('div',null,'finance-row-head');
+        const reversal=m.tipo==='estorno', incoming=m.direcao==='entrada';
+        const title=reversal?'Estorno':incoming?'Entrada':'Saída';
+        head.append(badge(title,reversal?'warning':incoming?'positive':'negative'),el('strong',money(m.valor_centavos),'finance-amount'));
+        row.append(head,el('p',(labels[m.modalidade_cartao?'cartao_'+m.modalidade_cartao:m.meio]||m.meio||'—')+' · '+dateLabel(m.data_local)));
+        return row;
+    }
     async function overview(target,n) {
-        const currentTab=tab, currentPeriod={...period};
+        const currentTab=tab,currentPeriod={...period};
         target.append(periodForm(()=>render(true)));
         const data=await api('/resumo'+query({...currentPeriod,corte:cut}));
         if(n!==generation)return;
         cut=data.corte;
-        const names={receitas_previstas:'Receitas previstas',despesas_previstas:'Despesas previstas',a_receber:'A receber',
-            a_pagar:'A pagar',vencidas:'Saldo vencido',receitas_recebidas:'Receitas recebidas',despesas_pagas:'Despesas pagas'};
+        const names=[
+            ['receitas_recebidas','Receitas recebidas','positive','positive'],
+            ['a_receber','Contas a receber','receber',''],
+            ['a_pagar','Contas a pagar','pagar',''],
+            ['despesas_pagas','Despesas pagas','negative','negative'],
+            ['receitas_previstas','Receitas previstas','receber',''],
+            ['despesas_previstas','Despesas previstas','pagar',''],
+            ['vencidas','Saldo vencido','clock','negative']
+        ];
         const grid=el('div',null,'finance-grid');
-        for(const [key,name] of Object.entries(names)) {
-            const c=el('div',name,'finance-card');c.append(el('strong',money(data.competencia_e_caixa[key])));grid.append(c);
+        function card(name,v,ic,tone){
+            const c=el('div',null,'finance-card'), top=el('div',null,'finance-card-top'), mark=el('span',null,'finance-card-icon');
+            c.dataset.tone=tone;mark.append(icon(ic));top.append(el('span',name),mark);
+            c.append(top,el('strong',money(v)));grid.append(c);
         }
-        const c=el('div','Saldo de caixa no período','finance-card');c.append(el('strong',money(data.saldo_periodo)));grid.append(c);
-        const total=el('div','Saldo acumulado de caixa','finance-card');total.append(el('strong',money(data.saldo_caixa)));grid.append(total);
-        target.append(grid,el('p','Previstos e pendências por competência. Recebimentos, pagamentos e caixa pela data efetiva. O saldo do período não inclui saldo anterior.'));
-        target.append(el('h3','Receitas por meio de pagamento'));
-        const entries=Object.entries(data.receitas_por_meio);
-        if(!entries.length)target.append(el('p','Sem movimentos no período.'));
-        for(const [key,v] of entries)target.append(el('p',(labels[key]||key)+' · '+money(v)));
-        target.append(el('small','Corte transacional '+data.corte));
+        card('Saldo de caixa no período',data.saldo_periodo,'caixa','featured');
+        card('Saldo acumulado de caixa',data.saldo_caixa,'caixa','featured');
+        for(const [key,name,ic,tone] of names)card(name,data.competencia_e_caixa[key],ic,tone);
+        target.append(el('h2',currentTab==='relatorios'?'Resumo do período':'Indicadores financeiros'),grid,
+            el('p','Previstos e pendências por competência. Caixa pela data efetiva. O saldo do período não inclui saldo anterior.','finance-caption'));
+        const panels=el('div',null,'finance-panels');
+        panels.append(barPanel('Receitas e despesas no período',[
+            ['Receitas recebidas',data.competencia_e_caixa.receitas_recebidas],
+            ['Despesas pagas',data.competencia_e_caixa.despesas_pagas,'negative']]),
+            barPanel('Receitas por meio de pagamento',Object.entries(data.receitas_por_meio).map(([k,v])=>[labels[k]||k,v])));
+        target.append(panels);
         if(currentTab==='relatorios'){
             const page=await api('/movimentos'+query({...currentPeriod,corte:cut,limite:25,apos:cursor}));
             if(n!==generation)return;
             target.append(el('h3','Movimentações do período'));
-            if(!page.movimentos.length)target.append(el('p','Sem movimentos no período.'));
-            for(const m of page.movimentos)target.append(el('div',m.tipo+' · '+m.direcao+' · '+money(m.valor_centavos)+' · '+dateLabel(m.data_local),'finance-row'));
+            if(!page.movimentos.length)target.append(empty('Sem movimentos no período.'));
+            for(const m of page.movimentos)target.append(movementRow(m));
             paging(target,page.proximo_apos,n);
+        } else {
+            const page=await api('/movimentos'+query({...currentPeriod,corte:cut,limite:5}));
+            if(n!==generation)return;
+            target.append(el('h3','Movimentações do período'));
+            if(!page.movimentos.length)target.append(empty('Sem movimentos no período.'));
+            for(const m of page.movimentos)target.append(movementRow(m));
+            if(page.proximo_apos)target.append(button('Ver movimentações',()=>{tab='relatorios';render(true);}));
         }
+        target.append(el('p','Corte transacional '+data.corte,'finance-caption'));
     }
     async function history(o) {
         let after=null, fixed=null;
@@ -386,9 +458,11 @@
         $('dialog-cancel').onclick=()=>{dialog.close();submit.hidden=false;};
     }
     function obligationRow(o) {
-        const row=el('article',null,'finance-row');
-        row.append(el('h3',o.descricao),el('p',states[o.estado]+' · '+money(o.valor_centavos)+' · Saldo '+money(o.saldo_centavos)),
-            el('p','Competência '+dateLabel(o.competencia)+' · Vencimento '+dateLabel(o.vencimento)));
+        const row=el('article',null,'finance-row'), head=el('div',null,'finance-row-head');
+        const title=el('div');title.append(el('h3',o.descricao),badge(states[o.estado]||o.estado,
+            o.estado==='quitada'?'positive':o.estado==='cancelada'?'negative':'warning'));
+        head.append(title,el('strong',money(o.valor_centavos),'finance-amount'));
+        row.append(head,el('p','Saldo '+money(o.saldo_centavos)+' · Competência '+dateLabel(o.competencia)+' · Vencimento '+dateLabel(o.vencimento)));
         const a=actions(button('Histórico',()=>history(o)));
         if(['aberta','parcial'].includes(o.estado))a.append(button('Registrar baixa',()=>movement(o)));
         if(['aberta','parcial','quitada'].includes(o.estado))a.append(button('Retificar local',()=>modify(o,'retificar')));
@@ -399,15 +473,18 @@
         row.append(a);return row;
     }
     async function obligations(target,n) {
-        target.append(actions(button(tab==='receber'?'Nova receita':'Nova despesa',()=>create(tab))));
-        const filter=el('select');filter.setAttribute('aria-label','Estado');
+        const top=el('div',null,'finance-section-head');
+        top.append(el('h2',tab==='receber'?'Contas a receber':'Contas a pagar'),button(tab==='receber'?'Nova receita':'Nova despesa',()=>create(tab)));
+        target.append(top);
+        const filters=el('div',null,'finance-filters'), label=el('label','Estado'), filter=el('select');
+        filter.setAttribute('aria-label','Estado');
         for(const [k,v] of [['','Todos os estados'],...Object.entries(states)]){const o=el('option',v);o.value=k;filter.append(o);}
         const selected=window.financeFilter||'';filter.value=selected;
-        filter.onchange=()=>{window.financeFilter=filter.value;render(true);};target.append(filter);
+        filter.onchange=()=>{window.financeFilter=filter.value;render(true);};label.append(filter);filters.append(label);target.append(filters);
         const r=await api('/obrigacoes'+query({natureza:tab,estado:selected,limite:25,apos:cursor,corte:cut}));
         if(n!==generation)return;
         cut=r.corte;
-        if(!r.obrigacoes.length)target.append(el('p','Nenhuma obrigação encontrada.'));
+        if(!r.obrigacoes.length)target.append(empty('Nenhuma obrigação encontrada para este filtro.'));
         for(const o of r.obrigacoes)target.append(obligationRow(o));
         paging(target,r.proximo_apos,n);
     }
@@ -419,26 +496,35 @@
     }
     async function movements(target,n){
         const r=await api('/movimentos'+query({limite:25,apos:cursor,corte:cut}));if(n!==generation)return;cut=r.corte;
-        if(!r.movimentos.length)target.append(el('p','Nenhuma movimentação.'));
-        for(const m of r.movimentos)target.append(el('div',m.tipo+' · '+m.direcao+' · '+money(m.valor_centavos)+' · '+
-            (labels[m.modalidade_cartao?'cartao_'+m.modalidade_cartao:m.meio]||m.meio)+' · '+dateLabel(m.data_local),'finance-row'));
+        target.append(el('h2','Movimentações'));
+        if(!r.movimentos.length)target.append(empty('Nenhuma movimentação.'));
+        for(const m of r.movimentos)target.append(movementRow(m));
         paging(target,r.proximo_apos,n);
     }
     function simulate(target) {
-        target.append(el('p','Simulação local e temporária. Nenhum dinheiro é movimentado e nenhuma baixa é criada.'));
-        const f=el('form',null,'finance-filters'), l=el('label','Valor em reais'), v=el('input'), m=el('select');
-        v.required=true;l.append(v);m.setAttribute('aria-label','Meio');
-        for(const key of ['pix','credito','debito']){const op=el('option',key);op.value=key;m.append(op);}
-        const go=el('button','Simular');go.type='submit';f.append(l,m,go);
-        f.onsubmit=e=>{e.preventDefault();try{simulation=FinanceSimulation.create(crypto.randomUUID(),cents(v.value),m.value);render();}catch(err){status.textContent=err.message;}};
-        target.append(f);
+        target.append(el('h2','Simulação de cobranças'),el('p','Simulação local e temporária. Nenhum dinheiro é movimentado e nenhuma baixa é criada.','finance-caption'));
+        const f=el('form',null,'finance-filters'), l=el('label','Valor em reais'), v=el('input');
+        v.required=true;l.append(v);f.append(l);
+        const set=el('fieldset',null,'finance-methods');set.append(el('legend','Meio de pagamento'));
+        let method='pix';
+        for(const [key,name,ic] of [['pix','Pix','pix'],['credito','Cartão de crédito','card'],['debito','Cartão de débito','card']]){
+            const label=el('label'), radio=el('input');radio.type='radio';radio.name='meio-simulacao';radio.value=key;radio.checked=key==='pix';
+            radio.onchange=()=>{method=key;};label.append(radio,icon(ic),el('span',name));set.append(label);
+        }
+        const go=el('button','Simular','finance-primary');go.type='submit';f.append(go);
+        f.onsubmit=e=>{e.preventDefault();try{simulation=FinanceSimulation.create(crypto.randomUUID(),cents(v.value),method);render();}catch(err){status.textContent=err.message;}};
+        target.append(set,f);
         if(simulation){
-            target.append(el('p','Simulação '+simulation.id+' · '+money(simulation.amount)+' · '+simulation.state));
+            const panel=el('section',null,'finance-panel');panel.append(el('h3','Resumo da simulação'),
+                el('p',money(simulation.amount)+' · '+({pix:'Pix',credito:'Cartão de crédito',debito:'Cartão de débito'}[simulation.method]||'Meio selecionado')),
+                badge(simulation.state,'warning'));
+            const audit=el('details');audit.append(el('summary','Identificador para auditoria'),el('p',simulation.id));panel.append(audit);
             if(simulation.state==='pendente')for(const state of ['confirmada','cancelada','expirada'])
-                target.append(button('Simular '+state,()=>{
+                panel.append(button('Simular '+state,()=>{
                     try {simulation=FinanceSimulation.apply(simulation,{id:simulation.id,amount:simulation.amount,
                         eventId:crypto.randomUUID(),version:1,state});render();}catch(e){status.textContent=e.message;}
                 }));
+            target.append(panel);
         }
     }
     async function recoveryTab(target,n){
@@ -447,8 +533,13 @@
         if(n!==generation)return;
         if(!r.operacoes.length)target.append(el('p','Nenhuma operação pendente.'));
         for(const item of r.operacoes){
-            const row=el('div',item.tipo+' · '+item.id+' · '+item.estado,'finance-row');
-            row.append(actions(button('Revisar',()=>reviewRecovery(item.id))));target.append(row);
+            const row=el('article',null,'finance-row');
+            const titles={criar:'Criação de obrigação',baixar:'Baixa',estornar:'Estorno',cancelar:'Cancelamento',
+                substituir:'Substituição',retificar:'Retificação'};
+            const head=el('div',null,'finance-row-head');
+            head.append(el('h3',titles[item.tipo]||'Operação financeira'),badge(item.estado,'warning'));
+            const audit=el('details');audit.append(el('summary','Identificador para auditoria'),el('p',item.id));
+            row.append(head,audit,actions(button('Revisar',()=>reviewRecovery(item.id))));target.append(row);
         }
         paging(target,r.proximo_apos,n);
     }
