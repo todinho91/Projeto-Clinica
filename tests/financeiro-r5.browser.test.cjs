@@ -134,6 +134,7 @@ test('R5: cenário financeiro isolado e matriz de nove simulações', {
             const layout=await page.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth}));
             assert.ok(layout.scroll<=layout.width,'Overflow '+width);
             await page.getByRole('radio',{name:'Pix',exact:true}).focus();
+            await page.keyboard.press('Tab');
             assert.equal(await page.evaluate(()=>document.activeElement?.matches(':focus-visible')),true);
             const buttons=page.locator('.finance-panel .finance-actions');
             await click('Simular');
