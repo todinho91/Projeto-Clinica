@@ -99,7 +99,7 @@ test('homologação integrada B3 com API e MySQL descartáveis',{
             await label('Valor em reais').fill('20,00');await confirm();
             await click('Relatórios básicos');await page.getByText('Movimentações do período').waitFor();
             await click('Visão geral');
-            await page.getByText('Receitas recebidas',{exact:false}).waitFor();
+            await page.locator('.finance-card').getByText('Receitas recebidas',{exact:true}).waitFor();
             await page.screenshot({path:path.join(output,'integrado-financeiro-'+viewport.width+'.png'),fullPage:true});
             // Perda de resposta após commit de baixa parcial, seguida de recarga e duas abas.
             await click('Contas a receber');await click('Nova receita');

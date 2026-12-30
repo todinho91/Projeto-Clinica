@@ -106,7 +106,7 @@ test('financeiro sintético em Chromium desktop e móvel', { skip: !playwright, 
             await page.getByLabel('Meio',{exact:true}).selectOption('credito');
             await page.getByRole('button',{name:'Confirmar'}).click();
             await page.getByRole('button',{name:'Reconhecer registro'}).click();
-            await page.getByText('Parcial',{exact:true}).waitFor();
+            await page.locator('article').getByText('Parcial',{exact:true}).waitFor();
             assert.equal(executions.at(-1).body.dados.modalidade_cartao,'credito');
             await page.getByRole('button',{name:'Registrar baixa'}).click();
             await page.getByLabel('Valor em reais').fill('25,00');
