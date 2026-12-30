@@ -549,7 +549,8 @@ jobs:
           node --test tests/financeiro-integrado.browser.test.cjs
           VITALIS_PLAYWRIGHT_MODULE="$RUNNER_TEMP/b3-browser/node_modules/playwright" \
           VITALIS_BROWSER_ASSETS="$RUNNER_TEMP/b3-browser/node_modules" \
-          VITALIS_AXE_PATH="$RUNNER_TEMP/b3-browser/node_modules/axe-core/axe.min.js" \n          FINANCE_CREDENTIALS="$credentials" FINANCE_BEFORE_ROOT="$RUNNER_TEMP/vitalis-r3" \
+          VITALIS_AXE_PATH="$RUNNER_TEMP/b3-browser/node_modules/axe-core/axe.min.js" \
+          FINANCE_CREDENTIALS="$credentials" FINANCE_BEFORE_ROOT="$RUNNER_TEMP/vitalis-r3" \
           FINANCE_SCREENSHOTS="$GITHUB_WORKSPACE/finance-visual-shots" \
           node --test tests/financeiro-visual.browser.test.cjs
       - uses: actions/upload-artifact@v4
