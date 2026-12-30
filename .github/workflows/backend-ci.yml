@@ -583,3 +583,69 @@ jobs:
           path: ${{ runner.temp }}/b3-script.log
           if-no-files-found: warn
           retention-days: 14
+
+  financial-r5-visual:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: vitalis-ci-root-password
+          MYSQL_ROOT_HOST: "%"
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pvitalis-ci-root-password"
+          --health-interval=10s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install MySQL client and tools
+        run: sudo apt-get update && sudo apt-get install -y default-mysql-client iproute2
+      - name: Install isolated Chromium
+        run: |
+          npm install --prefix "$RUNNER_TEMP/r5-browser" --no-save --package-lock=false playwright@1.56.1 bootstrap@5.3.3 bootstrap-icons@1.11.3
+          "$RUNNER_TEMP/r5-browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Validate R5 with disposable MySQL 8
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf 'root\nvitalis-ci-root-password\n3306\n' > "$RUNNER_TEMP/r5-input"
+          bash scripts/vitalis-homologar-56-fin-b3.sh "$(git rev-parse HEAD)" < "$RUNNER_TEMP/r5-input" > "$RUNNER_TEMP/r5-script.log" 2>&1 &
+          pid=$!
+          cleanup() {
+            kill -TERM "$pid" 2>/dev/null || true
+            wait "$pid" || true
+            MYSQL_PWD=vitalis-ci-root-password mysql -h 127.0.0.1 -uroot -N -e "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='vitalis_finance_b2_test'" | grep -qx 0
+          }
+          trap cleanup EXIT
+          for i in {1..180}; do
+            kill -0 "$pid" || { cat "$RUNNER_TEMP/r5-script.log"; exit 1; }
+            if grep -q 'Acessos sintéticos em' "$RUNNER_TEMP/r5-script.log" && curl -fsS http://127.0.0.1:5500/login.html >/dev/null; then break; fi
+            sleep 2
+          done
+          credentials=$(sed -n 's/^Acessos sintéticos em //p' "$RUNNER_TEMP/r5-script.log")
+          test -f "$credentials"
+          VITALIS_PLAYWRIGHT_MODULE="$RUNNER_TEMP/r5-browser/node_modules/playwright" \
+          VITALIS_BROWSER_ASSETS="$RUNNER_TEMP/r5-browser/node_modules" \
+          FINANCE_CREDENTIALS="$credentials" FINANCE_SCREENSHOTS="$GITHUB_WORKSPACE/finance-r5-shots" \
+          node --test tests/financeiro-r5.browser.test.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vitalis-financeiro-r5-visual
+          path: finance-r5-shots/*.png
+          if-no-files-found: warn
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vitalis-financeiro-r5-script-log
+          path: ${{ runner.temp }}/r5-script.log
+          if-no-files-found: warn
+          retention-days: 14

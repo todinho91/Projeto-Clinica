@@ -112,3 +112,13 @@
   .dialog-actions button{flex:1 1 auto}
 }
 @media(prefers-reduced-motion:reduce){.finance-page *{scroll-behavior:auto!important}}
+/* Símbolo Pix extraído do Manual de Uso da Marca Pix, página 13. */
+.finance-pix-icon{width:24px;height:24px;object-fit:contain;flex:none}
+.finance-badge[data-tone=neutral]{color:#45566a;background:#e7edf3}
+.finance-panel .finance-badge{margin-top:10px}
+.finance-panel .finance-actions{gap:10px;margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
+.finance-panel .finance-actions button{min-height:42px;padding:.65rem 1rem}
+@media(max-width:600px){
+  .finance-panel .finance-actions{display:grid;grid-template-columns:1fr;gap:8px}
+  .finance-panel .finance-actions button{width:100%}
+}

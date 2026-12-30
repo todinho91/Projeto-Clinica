@@ -129,7 +129,7 @@ test('financeiro sintético em Chromium desktop e móvel', { skip: !playwright, 
             await page.locator('#finance-content').getByLabel('Valor em reais').fill('10,00');
             await page.getByRole('button',{name:'Simular',exact:true}).click();
             await page.getByRole('button',{name:'Simular confirmada'}).click();
-            assert.equal(await page.getByText(/confirmada/).count()>0,true);
+            await page.getByText('Confirmada',{exact:true}).waitFor();
             await page.close();
         }
         const denied=await browser.newPage();

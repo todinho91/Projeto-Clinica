@@ -50,6 +50,7 @@
     const states = { aberta:'Pendente', parcial:'Parcial', quitada:'Quitada', cancelada:'Cancelada', substituida:'Substituída' };
     let tab = 'overview', zone = 'America/Sao_Paulo', cut = null, cursor = null, stack = [], generation = 0;
     let period, locations = [], currentCommand = null, pending = null, simulation = null, busy = false;
+    const simulationDraft={method:'pix',value:''};
     let recoveryGate='loading', gateGeneration=0;
     async function refreshRecoveryGate() {
         const n=++gateGeneration, banner=$('recovery-gate');
@@ -89,7 +90,6 @@
         relatorios:'M4 20V4 M4 20h16 M8 16v-5 M13 16V7 M18 16V5',
         pendentes:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18 M12 7v5l3 2',
         caixa:'M3 7h18v13H3z M3 7l14-4v4 M16 13h5',
-        pix:'M12 2l5 5-5 5-5-5z M12 12l5 5-5 5-5-5z',
         card:'M3 5h18v14H3z M3 10h18 M7 15h4',
         dinheiro:'M3 6h18v12H3z M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6',
         positive:'M4 17l6-6 4 4 6-9 M15 6h5v5',
@@ -97,6 +97,10 @@
         clock:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18 M12 7v5l3 2'
     };
     function icon(name) {
+        if(name==='pix'){
+            const img=el('img',null,'finance-icon finance-pix-icon');
+            img.src='img/pix-simbolo.svg';img.alt='';img.setAttribute('aria-hidden','true');return img;
+        }
         const ns='http://www.w3.org/2000/svg', svg=document.createElementNS(ns,'svg');
         for(const [k,v] of Object.entries({viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',
             'stroke-width':'1.8','stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true',class:'finance-icon'}))svg.setAttribute(k,v);
@@ -504,26 +508,34 @@
     function simulate(target) {
         target.append(el('h2','Simulação de cobranças'),el('p','Simulação local e temporária. Nenhum dinheiro é movimentado e nenhuma baixa é criada.','finance-caption'));
         const f=el('form',null,'finance-filters'), l=el('label','Valor em reais'), v=el('input');
-        v.required=true;l.append(v);f.append(l);
+        v.required=true;v.value=simulationDraft.value;v.oninput=()=>{simulationDraft.value=v.value;};l.append(v);f.append(l);
         const set=el('fieldset',null,'finance-methods');set.append(el('legend','Meio de pagamento'));
-        let method='pix';
         for(const [key,name,ic] of [['pix','Pix','pix'],['credito','Cartão de crédito','card'],['debito','Cartão de débito','card']]){
-            const label=el('label'), radio=el('input');radio.type='radio';radio.name='meio-simulacao';radio.value=key;radio.checked=key==='pix';
-            radio.onchange=()=>{method=key;};label.append(radio,icon(ic),el('span',name));set.append(label);
+            const label=el('label'), radio=el('input');radio.type='radio';radio.name='meio-simulacao';radio.value=key;radio.checked=key===simulationDraft.method;
+            radio.onchange=()=>{simulationDraft.method=key;};label.append(radio,icon(ic),el('span',name));set.append(label);
         }
         const go=el('button','Simular','finance-primary');go.type='submit';f.append(go);
-        f.onsubmit=e=>{e.preventDefault();try{simulation=FinanceSimulation.create(crypto.randomUUID(),cents(v.value),method);render();}catch(err){status.textContent=err.message;}};
+        f.onsubmit=e=>{e.preventDefault();try{simulation=FinanceSimulation.create(crypto.randomUUID(),cents(v.value),simulationDraft.method);render();}catch(err){status.textContent=err.message;}};
         target.append(set,f);
         if(simulation){
             const panel=el('section',null,'finance-panel');panel.append(el('h3','Resumo da simulação'),
                 el('p',money(simulation.amount)+' · '+({pix:'Pix',credito:'Cartão de crédito',debito:'Cartão de débito'}[simulation.method]||'Meio selecionado')),
-                badge(simulation.state,'warning'));
+                badge(({pendente:'Pendente',confirmada:'Confirmada',cancelada:'Cancelada',expirada:'Expirada'})[simulation.state],
+                    ({pendente:'warning',confirmada:'positive',cancelada:'negative',expirada:'neutral'})[simulation.state]));
             const audit=el('details');audit.append(el('summary','Identificador para auditoria'),el('p',simulation.id));panel.append(audit);
-            if(simulation.state==='pendente')for(const state of ['confirmada','cancelada','expirada'])
-                panel.append(button('Simular '+state,()=>{
-                    try {simulation=FinanceSimulation.apply(simulation,{id:simulation.id,amount:simulation.amount,
-                        eventId:crypto.randomUUID(),version:1,state});render();}catch(e){status.textContent=e.message;}
-                }));
+            if(simulation.state==='pendente'){
+                const controls=actions();
+                for(const state of ['confirmada','cancelada','expirada']){
+                    const action=button('Simular '+state,()=>{
+                        try {simulation=FinanceSimulation.apply(simulation,{id:simulation.id,amount:simulation.amount,
+                            eventId:crypto.randomUUID(),version:1,state});render();}catch(e){status.textContent=e.message;}
+                    });
+                    if(state==='confirmada')action.classList.add('finance-primary');
+                    if(state==='cancelada')action.classList.add('finance-danger');
+                    controls.append(action);
+                }
+                panel.append(controls);
+            }
             target.append(panel);
         }
     }
