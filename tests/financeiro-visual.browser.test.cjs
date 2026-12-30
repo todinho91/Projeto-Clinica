@@ -16,7 +16,10 @@ test('R4: interface integrada, teclado e resoluções', {
     const page=await context.newPage();
     const errors=[];
     page.on('pageerror',e=>errors.push(e.message));
-    page.on('requestfailed',r=>errors.push(r.method()+' '+new URL(r.url()).pathname+' '+r.failure()?.errorText));
+    page.on('requestfailed',r=>{
+        // Navegar cancela requisições da página anterior.
+        if(r.failure()?.errorText!=='net::ERR_ABORTED')errors.push(r.method()+' '+new URL(r.url()).pathname+' '+r.failure()?.errorText);
+    });
     const assets=process.env.VITALIS_BROWSER_ASSETS;
     if(assets)await page.route('https://cdn.jsdelivr.net/**',route=>{
         const u=route.request().url();
