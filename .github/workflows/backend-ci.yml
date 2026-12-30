@@ -513,7 +513,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y default-mysql-client iproute2
       - name: Install isolated Chromium
         run: |
-          npm install --prefix "$RUNNER_TEMP/b3-browser" --no-save --package-lock=false playwright@1.56.1 bootstrap@5.3.3 bootstrap-icons@1.11.3
+          npm install --prefix "$RUNNER_TEMP/b3-browser" --no-save --package-lock=false playwright@1.56.1 bootstrap@5.3.3 bootstrap-icons@1.11.3 axe-core@4.10.3
           "$RUNNER_TEMP/b3-browser/node_modules/.bin/playwright" install --with-deps chromium
       - name: Prepare approved R3 visual baseline
         run: |
@@ -549,7 +549,7 @@ jobs:
           node --test tests/financeiro-integrado.browser.test.cjs
           VITALIS_PLAYWRIGHT_MODULE="$RUNNER_TEMP/b3-browser/node_modules/playwright" \
           VITALIS_BROWSER_ASSETS="$RUNNER_TEMP/b3-browser/node_modules" \
-          FINANCE_CREDENTIALS="$credentials" FINANCE_BEFORE_ROOT="$RUNNER_TEMP/vitalis-r3" \
+          VITALIS_AXE_PATH="$RUNNER_TEMP/b3-browser/node_modules/axe-core/axe.min.js" \n          FINANCE_CREDENTIALS="$credentials" FINANCE_BEFORE_ROOT="$RUNNER_TEMP/vitalis-r3" \
           FINANCE_SCREENSHOTS="$GITHUB_WORKSPACE/finance-visual-shots" \
           node --test tests/financeiro-visual.browser.test.cjs
       - uses: actions/upload-artifact@v4
