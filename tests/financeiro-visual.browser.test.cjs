@@ -41,31 +41,21 @@ test('R4: interface integrada, teclado e resoluções', {
         await page.locator('#clinica-select option[value]').first().waitFor({state:'attached'});
         await page.locator('#clinic-form button[type=submit]').click();
         await page.waitForURL('**/consultorio.html');
-        // O mesmo login e a mesma API sintética servem à comparação com o HTML da R3.
+        // O servidor R3 usa outra porta local. As credenciais sintéticas ficam apenas na memória da página.
         if(process.env.FINANCE_BEFORE_ROOT){
-            const root=path.resolve(process.env.FINANCE_BEFORE_ROOT);
-            const before=async route=>{
-                const pathname=decodeURIComponent(new URL(route.request().url()).pathname);
-                const file=path.resolve(root,'.'+pathname);
-                if(!file.startsWith(root+path.sep))return route.abort();
-                try{
-                    await fs.access(file);
-                    const type=file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':
-                        file.endsWith('.html')?'text/html':undefined;
-                    return await route.fulfill({path:file,...(type?{contentType:type}:{})});
-                }
-                catch{return route.continue();}
-            };
-            await page.route(base+'/**',before);
+            const storage=await page.evaluate(()=>Object.fromEntries(Object.entries(sessionStorage)));
+            await page.addInitScript(values=>{
+                if(location.origin==='http://127.0.0.1:5501')
+                    for(const [key,value] of Object.entries(values))sessionStorage.setItem(key,value);
+            },storage);
             for(const width of [1366,390]){
                 await page.setViewportSize({width,height:900});
-                await page.goto(base+'/financeiro.html');await ready();
+                await page.goto('http://127.0.0.1:5501/financeiro.html');await ready();
                 for(const tab of tabs){
                     await page.locator('[data-tab="'+tab+'"]').click();await ready();
                     await page.screenshot({path:path.join(output,'antes-'+tab+'-'+width+'.png'),fullPage:true});
                 }
             }
-            await page.unroute(base+'/**',before);
         }
         for(const width of [360,390,768,1024,1366,1920]){
             await page.setViewportSize({width,height:900});

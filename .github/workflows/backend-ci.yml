@@ -528,7 +528,9 @@ jobs:
           printf 'root\nvitalis-ci-root-password\n3306\n' > "$RUNNER_TEMP/b3-input"
           bash scripts/vitalis-homologar-56-fin-b3.sh "$(git rev-parse HEAD)" < "$RUNNER_TEMP/b3-input" > "$RUNNER_TEMP/b3-script.log" 2>&1 &
           pid=$!
+          before_pid=
           cleanup() {
+            [[ -z $before_pid ]] || kill "$before_pid" 2>/dev/null || true
             kill -TERM "$pid" 2>/dev/null || true
             wait "$pid" || true
             grep -E 'Removendo somente|Remova manualmente|SHA divergente|API falhou' "$RUNNER_TEMP/b3-script.log" || true
@@ -547,6 +549,12 @@ jobs:
           FINANCE_CREDENTIALS="$credentials" FINANCE_TEST_DB_PASSWORD=vitalis-ci-root-password \
           FINANCE_SCREENSHOTS="$GITHUB_WORKSPACE/finance-integrado-shots" \
           node --test tests/financeiro-integrado.browser.test.cjs
+          python3 -m http.server 5501 --bind 127.0.0.1 --directory "$RUNNER_TEMP/vitalis-r3" > "$RUNNER_TEMP/b3-before-web.log" 2>&1 &
+          before_pid=$!
+          for i in {1..20}; do
+            if curl -fsS http://127.0.0.1:5501/financeiro.html >/dev/null; then break; fi
+            sleep 1
+          done
           VITALIS_PLAYWRIGHT_MODULE="$RUNNER_TEMP/b3-browser/node_modules/playwright" \
           VITALIS_BROWSER_ASSETS="$RUNNER_TEMP/b3-browser/node_modules" \
           VITALIS_AXE_PATH="$RUNNER_TEMP/b3-browser/node_modules/axe-core/axe.min.js" \

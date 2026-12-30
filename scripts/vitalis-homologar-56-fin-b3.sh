@@ -51,7 +51,7 @@ export FINANCE_OPERATION_KEY="$(node -p 'require("node:crypto").randomBytes(48).
 export PATIENT_CPF_ENCRYPTION_KEY="$(node -p 'require("node:crypto").randomBytes(32).toString("base64")')"
 export PATIENT_CPF_INDEX_KEY="$(node -p 'require("node:crypto").randomBytes(32).toString("base64")')"
 export PATIENT_CPF_KEY_ID=synthetic-b3 MAIL_PROVIDER=disabled
-export APP_PUBLIC_ORIGIN=http://127.0.0.1:5500 CORS_ORIGINS=http://127.0.0.1:5500
+export APP_PUBLIC_ORIGIN=http://127.0.0.1:5500 CORS_ORIGINS=http://127.0.0.1:5500,http://127.0.0.1:5501
 export VITALIS_FIXTURE_PASSWORD="$(node -p 'require("node:crypto").randomBytes(18).toString("hex")')"
 work=$(mktemp -d "${TMPDIR:-/tmp}/vitalis-fin-b3.XXXXXXXX")
 cd "$repo/backend/node modules"
