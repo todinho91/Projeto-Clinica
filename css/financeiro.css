@@ -21,8 +21,8 @@
 .finance-top-inner,.finance-main{max-width:1440px;margin:auto;padding-inline:clamp(16px,3.4vw,54px)}
 .finance-top-inner{min-height:70px;display:flex;align-items:center;justify-content:space-between;gap:12px}
 .finance-brand{display:inline-flex;align-items:center;gap:10px;text-decoration:none;color:var(--ink)!important}
-.finance-brand-mark{display:grid;place-items:center;width:40px;height:40px;border-radius:12px;background:var(--blue);color:white}
-.finance-brand-mark svg{width:25px;height:25px}
+.finance-brand-mark{display:grid;place-items:center;width:40px;height:40px;flex:none}
+.finance-brand-mark img{display:block;width:32px;height:32px;object-fit:contain}
 .finance-brand strong,.finance-brand small{display:block;line-height:1.25}
 .finance-brand strong{font-size:1.35rem;letter-spacing:-.05em}
 .finance-brand small{color:var(--muted);font-size:.72rem}
@@ -121,4 +121,25 @@
 @media(max-width:600px){
   .finance-panel .finance-actions{display:grid;grid-template-columns:1fr;gap:8px}
   .finance-panel .finance-actions button{width:100%}
+}
+
+/* Mesmo padrão de css/style.css e css/dashboard.css, limitado ao financeiro. */
+html.finance-document,.finance-page,.finance-page *{
+  scrollbar-width:thin;
+  scrollbar-color:#1677ff #0a1f33;
+}
+html.finance-document::-webkit-scrollbar,.finance-page::-webkit-scrollbar,.finance-page *::-webkit-scrollbar{
+  width:9px;height:9px;
+}
+html.finance-document::-webkit-scrollbar-track,.finance-page::-webkit-scrollbar-track,.finance-page *::-webkit-scrollbar-track{
+  background:#0a1f33;
+}
+html.finance-document::-webkit-scrollbar-thumb,.finance-page::-webkit-scrollbar-thumb,.finance-page *::-webkit-scrollbar-thumb{
+  background:#1677ff;border:2px solid #0a1f33;border-radius:10px;
+}
+html.finance-document::-webkit-scrollbar-thumb:hover,.finance-page::-webkit-scrollbar-thumb:hover,.finance-page *::-webkit-scrollbar-thumb:hover{
+  background:#48a3ff;
+}
+@media(forced-colors:active){
+  html.finance-document,.finance-page,.finance-page *{scrollbar-color:auto}
 }
