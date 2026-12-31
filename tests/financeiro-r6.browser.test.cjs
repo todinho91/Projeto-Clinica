@@ -136,16 +136,16 @@ test('R6: identidade, rolagem e regressão financeira sintética', {
             console.log('R6 matriz',stage,'9 transições sem alteração de tabelas financeiras');
         }
         if(process.env.FINANCE_BEFORE_ROOT){
-            const initialStorage=await page.evaluate(()=>Object.fromEntries(Object.entries(sessionStorage)));
-            const before=await context.newPage();
-            await before.addInitScript(v=>{if(location.origin==='http://127.0.0.1:5500')for(const [k,x] of Object.entries(v))sessionStorage.setItem(k,x);},initialStorage);
-            await installAssets(before);
-            await before.route('**/financeiro.html',route=>route.fulfill({
-                path:path.join(process.env.FINANCE_BEFORE_ROOT,'financeiro.html'),contentType:'text/html'}));
-            await before.route('**/css/financeiro.css',route=>route.fulfill({
-                path:path.join(process.env.FINANCE_BEFORE_ROOT,'css/financeiro.css'),contentType:'text/css'}));
-            await before.goto(base+'/financeiro.html');await before.locator('.finance-card').first().waitFor();
-            await before.screenshot({path:path.join(output,'00-antes.png')});await before.close();
+            const oldHtml=route=>route.fulfill({path:path.join(process.env.FINANCE_BEFORE_ROOT,'financeiro.html'),contentType:'text/html'});
+            const oldCss=route=>route.fulfill({path:path.join(process.env.FINANCE_BEFORE_ROOT,'css/financeiro.css'),contentType:'text/css'});
+            await page.route('**/financeiro.html',oldHtml);
+            await page.route('**/css/financeiro.css',oldCss);
+            await page.reload();
+            await page.locator('.finance-card').first().waitFor();
+            await page.screenshot({path:path.join(output,'00-antes.png')});
+            await page.unroute('**/financeiro.html',oldHtml);
+            await page.unroute('**/css/financeiro.css',oldCss);
+            await page.reload();await page.locator('.finance-card').first().waitFor();
         }
         const icon=await context.newPage();
         await icon.goto(base+'/img/icons8-blue-heart-96.png');
