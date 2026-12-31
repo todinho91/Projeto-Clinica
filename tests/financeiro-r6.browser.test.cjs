@@ -136,16 +136,25 @@ test('R6: identidade, rolagem e regressão financeira sintética', {
             console.log('R6 matriz',stage,'9 transições sem alteração de tabelas financeiras');
         }
         if(process.env.FINANCE_BEFORE_ROOT){
-            const oldHtml=route=>route.fulfill({path:path.join(process.env.FINANCE_BEFORE_ROOT,'financeiro.html'),contentType:'text/html'});
-            const oldCss=route=>route.fulfill({path:path.join(process.env.FINANCE_BEFORE_ROOT,'css/financeiro.css'),contentType:'text/css'});
-            await page.route('**/financeiro.html',oldHtml);
-            await page.route('**/css/financeiro.css',oldCss);
-            await page.reload();
-            await page.locator('.finance-card').first().waitFor();
+            const oldHtml=await fs.readFile(path.join(process.env.FINANCE_BEFORE_ROOT,'financeiro.html'),'utf8');
+            const oldCss=await fs.readFile(path.join(process.env.FINANCE_BEFORE_ROOT,'css/financeiro.css'),'utf8');
+            // Renderiza a marca e o CSS anteriores sobre os mesmos dados e a mesma sessão.
+            await page.evaluate(({oldHtml,oldCss})=>{
+                const header=document.querySelector('.finance-top');
+                window.r6OriginalHeader=header.cloneNode(true);
+                header.replaceWith(document.importNode(new DOMParser().parseFromString(oldHtml,'text/html').querySelector('.finance-top'),true));
+                document.querySelector('link[href="css/financeiro.css"]').disabled=true;
+                const style=document.createElement('style');style.id='r6-before-css';style.textContent=oldCss;document.head.append(style);
+                document.documentElement.classList.remove('finance-document');
+            },{oldHtml,oldCss});
             await page.screenshot({path:path.join(output,'00-antes.png')});
-            await page.unroute('**/financeiro.html',oldHtml);
-            await page.unroute('**/css/financeiro.css',oldCss);
-            await page.reload();await page.locator('.finance-card').first().waitFor();
+            await page.evaluate(()=>{
+                document.querySelector('.finance-top').replaceWith(window.r6OriginalHeader);
+                delete window.r6OriginalHeader;
+                document.querySelector('link[href="css/financeiro.css"]').disabled=false;
+                document.getElementById('r6-before-css').remove();
+                document.documentElement.classList.add('finance-document');
+            });
         }
         const icon=await context.newPage();
         await icon.goto(base+'/img/icons8-blue-heart-96.png');
