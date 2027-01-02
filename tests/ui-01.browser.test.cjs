@@ -80,7 +80,7 @@ test('UI-01: comparação visual, acessibilidade e navegação sintética', {
         assert.deepEqual(violations, [], 'Acessibilidade do financeiro');
         await page.keyboard.press('Tab');
         assert.ok(await page.evaluate(() => document.activeElement?.matches(':focus-visible')));
-        for (const width of [320,375,390,768,1024,1366,1920]) {
+        for (const width of [320,360,375,390,768,1024,1366,1920]) {
             await page.setViewportSize({ width, height: width < 500 ? 844 : 768 });
             const size = await page.evaluate(() => ({ width: innerWidth, scroll: document.documentElement.scrollWidth }));
             assert.ok(size.scroll <= size.width, 'Overflow financeiro em ' + width);
@@ -89,6 +89,24 @@ test('UI-01: comparação visual, acessibilidade e navegação sintética', {
             await page.getByRole('button', { name: 'Visão geral', exact: true }).click();
             await page.locator('.finance-card').first().waitFor();
         }
+        // Capturas interativas de todas as abas com a mesma base sintética.
+        for (const width of [1366, 390]) {
+            await page.setViewportSize({ width, height: width === 390 ? 844 : 768 });
+            for (const [tab, heading] of [
+                ['Visão geral', 'Indicadores financeiros'], ['Contas a receber', 'Contas a receber'],
+                ['Contas a pagar', 'Contas a pagar'], ['Movimentações', 'Movimentações'],
+                ['Cobranças', 'Simulação de cobranças'], ['Relatórios básicos', 'Resumo do período'],
+                ['Operações pendentes', 'Operações pendentes']
+            ]) {
+                await page.getByRole('button', { name: tab, exact: true }).click();
+                await page.locator('#finance-content h2').filter({ hasText: new RegExp('^' + heading + '$') }).waitFor();
+                const size = await page.evaluate(() => ({ width: innerWidth, scroll: document.documentElement.scrollWidth }));
+                assert.ok(size.scroll <= size.width, 'Overflow em ' + tab + ' a ' + width);
+                await page.screenshot({ path: path.join(output, 'financeiro-' + width + '-' + tab.replace(/[^a-zA-Z0-9]+/g, '-') + '.png'), fullPage: true });
+            }
+        }
+        await page.getByRole('button', { name: 'Visão geral', exact: true }).click();
+        await page.locator('.finance-card').first().waitFor();
         const cdp = await context.newCDPSession(page);
         await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
         await page.getByRole('button', { name: 'Contas a receber', exact: true }).click();
