@@ -225,7 +225,7 @@ jobs:
           retention-days: 7
 
   agenda-browser-homologation:
-    if: github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'feature/vitalis-m5-03b-agenda-ui' || github.event.pull_request.head.ref == 'feature/vitalis-m6-01a-professional-identity' || github.event.pull_request.head.ref == 'feat/vitalis-56-ux-calendar' || github.event.pull_request.head.ref == 'feat/vitalis-56-fin-b2' || github.event.pull_request.head.ref == 'feat/vitalis-56-fin-b3')
+    if: github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'feature/vitalis-m5-03b-agenda-ui' || github.event.pull_request.head.ref == 'feature/vitalis-m6-01a-professional-identity' || github.event.pull_request.head.ref == 'feat/vitalis-56-ux-calendar' || github.event.pull_request.head.ref == 'feat/vitalis-56-fin-b2' || github.event.pull_request.head.ref == 'feat/vitalis-56-fin-b3' || github.event.pull_request.head.ref == 'feat/vitalis-ui-modernization')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
@@ -257,7 +257,7 @@ jobs:
           retention-days: 7
 
   professional-identity-browser:
-    if: github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'feature/vitalis-m6-01a-professional-identity' || github.event.pull_request.head.ref == 'feat/vitalis-56-fin-b2' || github.event.pull_request.head.ref == 'feat/vitalis-56-fin-b3')
+    if: github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'feature/vitalis-m6-01a-professional-identity' || github.event.pull_request.head.ref == 'feat/vitalis-56-fin-b2' || github.event.pull_request.head.ref == 'feat/vitalis-56-fin-b3' || github.event.pull_request.head.ref == 'feat/vitalis-ui-modernization')
     services:
       mysql:
         image: mysql:8.0
