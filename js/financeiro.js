@@ -48,7 +48,7 @@
     const labels = { pix:'Pix', cartao:'Cartão', cartao_credito:'Cartão de crédito',
         cartao_debito:'Cartão de débito', dinheiro:'Dinheiro', outro:'Outro' };
     const states = { aberta:'Pendente', parcial:'Parcial', quitada:'Quitada', cancelada:'Cancelada', substituida:'Substituída' };
-    let tab = 'overview', zone = 'America/Sao_Paulo', cut = null, cursor = null, stack = [], generation = 0;
+    let tab = ['overview','receber','pagar','movimentos','cobrancas','relatorios','pendentes'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'overview', zone = 'America/Sao_Paulo', cut = null, cursor = null, stack = [], generation = 0;
     let period, locations = [], currentCommand = null, pending = null, simulation = null, busy = false;
     const simulationDraft={method:'pix',value:''};
     let recoveryGate='loading', gateGeneration=0;
@@ -655,11 +655,17 @@
             else if(tab==='movimentos')await movements(target,n);
             else if(tab==='pendentes')await recoveryTab(target,n);
             else simulate(target);
-            if(n===generation)root.replaceChildren(target);
+            if(n===generation){root.replaceChildren(target);document.dispatchEvent(new Event('vitalis:finance-ready'));}
         }catch(e){if(n===generation)root.replaceChildren(el('p',e.message),button('Tentar novamente',()=>render(true)));}
     }
     document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{
-        tab=b.dataset.tab;window.financeFilter='';render(true);
+        tab=b.dataset.tab;window.financeFilter='';
+        if(location.hash!=='#'+tab)history.replaceState(null,'','#'+tab);render(true);
+    });
+    window.addEventListener('hashchange',()=>{
+        const next=location.hash.slice(1)||'overview';
+        const control=[...document.querySelectorAll('[data-tab]')].find(b=>b.dataset.tab===next);
+        if(control && !$('finance-workspace').hidden && next!==tab)control.click();
     });
     (async()=>{
         if(!session.clinicToken){status.textContent='Selecione um consultório autorizado.';return;}
