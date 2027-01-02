@@ -21,6 +21,38 @@ function createFinanceRouter(pool) {
             return res.status(500).json({ error: 'FINANCEIRO_ERRO_INTERNO' });
         }
     };
+    router.get('/capacidade', wrap(req => service.workspace(pool, auth(req), { kind: 'capacidade' })));
+    router.get('/locais', wrap(req => service.workspace(pool, auth(req), { kind: 'locais' })));
+    router.get('/consultas', wrap(req => {
+        V.fields(req.query, ['apos']);
+        return service.workspace(pool, auth(req), { kind: 'consultas', after: req.query.apos == null ? '0' : V.id(req.query.apos) });
+    }));
+    router.get('/resumo', wrap(req => {
+        V.fields(req.query, ['inicio','fim','corte']);
+        return service.summary(pool, auth(req), { inicio: req.query.inicio, fim: req.query.fim, cut: req.query.corte });
+    }));
+    const secret = () => process.env.FINANCE_OPERATION_KEY;
+    router.get('/recuperacao', wrap(req => {
+        V.fields(req.query, ['apos']);
+        return service.recoveryList(pool, auth(req), secret(), req.query.apos == null ? '0' : V.id(req.query.apos));
+    }));
+    router.post('/recuperacao/preparar', wrap(req => {
+        V.fields(req.body, ['id','tipo','dados']);
+        return service.prepareDurable(pool, auth(req), req.body.tipo, req.body.dados, secret(), req.body.id);
+    }));
+    router.get('/recuperacao/:id', wrap(req => service.recoveryStatus(pool, auth(req), req.params.id, secret())));
+    router.post('/recuperacao/:id/retomar', wrap(req => {
+        V.fields(req.body, ['reautorizar']);
+        return service.resume(pool, auth(req), req.params.id, secret(), req.body.reautorizar === true);
+    }));
+    router.post('/recuperacao/:id/confirmar-leitura', wrap(req => {
+        V.fields(req.body, []);
+        return service.acknowledge(pool, auth(req), req.params.id, secret());
+    }));
+    router.post('/recuperacao/:id/encerrar', wrap(req => {
+        V.fields(req.body, []);
+        return service.closeRecovery(pool, auth(req), req.params.id, secret());
+    }));
     router.post('/operacoes/preparar', wrap(req => {
         V.fields(req.body, ['tipo']);
         return service.prepare(pool, auth(req), req.body.tipo, process.env.FINANCE_OPERATION_KEY);
@@ -28,7 +60,7 @@ function createFinanceRouter(pool) {
     router.get('/operacoes/:id', wrap(req => service.operation(pool, auth(req), req.params.id)));
     router.post('/operacoes/:tipo/executar', wrap(req => {
         V.fields(req.body, ['dados','comprovante']);
-        return service.execute(pool, auth(req), req.params.tipo, req.body.dados, req.body.comprovante,
+        return service.executeWithRecovery(pool, auth(req), req.params.tipo, req.body.dados, req.body.comprovante,
             req.get('Idempotency-Key'), process.env.FINANCE_OPERATION_KEY);
     }));
     // O comprovante é obtido em /operacoes/preparar e enviado no cabeçalho.
@@ -37,7 +69,7 @@ function createFinanceRouter(pool) {
             if (!req.body || Object.hasOwn(req.body, 'id')) V.fail(400, 'CAMPOS_INVALIDOS');
         }
         const dados = parameter ? { ...req.body, id: req.params[parameter] } : req.body;
-        return service.execute(pool, auth(req), type, dados, req.get('Operation-Proof'),
+        return service.executeWithRecovery(pool, auth(req), type, dados, req.get('Operation-Proof'),
             req.get('Idempotency-Key'), process.env.FINANCE_OPERATION_KEY);
     });
     router.post('/obrigacoes', command('criar'));
@@ -60,19 +92,34 @@ function createFinanceRouter(pool) {
             after: req.query.apos == null ? '0' : V.id(req.query.apos), limit: limitOf(req.query.limite),
             natureza: req.query.natureza, estado: req.query.estado });
     }));
+    router.get('/obrigacoes/:id/historico', wrap(req => {
+        V.fields(req.query, ['corte','apos','limite']);
+        let after = ['0',0];
+        if (req.query.apos != null) {
+            const m = typeof req.query.apos === 'string' && /^(0|[1-9][0-9]{0,19}):([1-9][0-9]{0,8})$/.exec(req.query.apos);
+            if (!m) V.fail(400, 'CURSOR_INVALIDO');
+            after = [m[1], Number(m[2])];
+        }
+        return service.history(pool, auth(req), { id: req.params.id, cut: req.query.corte, after, limit: limitOf(req.query.limite) });
+    }));
     router.get('/obrigacoes/:id', wrap(req => {
         V.fields(req.query, ['corte']);
         return service.read(pool, auth(req), { cut: req.query.corte, id: req.params.id });
     }));
     router.get('/movimentos', wrap(req => {
-        V.fields(req.query, ['corte','apos','limite']);
+        V.fields(req.query, ['corte','apos','limite','inicio','fim']);
+        let period = null;
+        if (req.query.inicio != null || req.query.fim != null) {
+            period = [V.date(req.query.inicio), V.date(req.query.fim)];
+            if (period[0] > period[1]) V.fail(400, 'PERIODO_INVALIDO');
+        }
         let after = ['0', 0];
         if (req.query.apos != null) {
             const m = typeof req.query.apos === 'string' && /^(0|[1-9][0-9]{0,19}):([1-9][0-9]{0,8})$/.exec(req.query.apos);
             if (!m) V.fail(400, 'CURSOR_INVALIDO');
             after = [m[1], Number(m[2])];
         }
-        return service.ledger(pool, auth(req), { cut: req.query.corte, after, limit: limitOf(req.query.limite) });
+        return service.ledger(pool, auth(req), { cut: req.query.corte, after, period, limit: limitOf(req.query.limite) });
     }));
     router.get('/caixa', wrap(req => {
         V.fields(req.query, ['corte']);

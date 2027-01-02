@@ -1,3 +1,4 @@
+const { randomUUID } = require('node:crypto');
 const pool = require('../config/database');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
@@ -24,7 +25,7 @@ function identityToken(userId, authVersion = 1) {
 
 function clinicToken(userId, clinicId, membershipVersion, authVersion = 1) {
     return jwt.sign(
-        { token_type: 'clinic', clinic_id: clinicId, membership_version: membershipVersion, auth_version: Number(authVersion) },
+        { token_type: 'clinic', clinic_id: clinicId, membership_version: membershipVersion, auth_version: Number(authVersion), jti: randomUUID() },
         jwtSecret,
         { algorithm: 'HS256', expiresIn: '8h', subject: String(userId) }
     );

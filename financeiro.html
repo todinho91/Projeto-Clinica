@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="pt-BR" class="finance-document">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Financeiro — Vitalis</title>
+<link rel="icon" href="img/icons8-blue-heart-96.png">
+<link rel="stylesheet" href="css/financeiro.css">
+</head>
+<body class="finance-page">
+<header class="finance-top">
+  <div class="finance-top-inner">
+    <a class="finance-brand" href="consultorio.html" aria-label="Vitalis, voltar ao consultório">
+      <span class="finance-brand-mark" aria-hidden="true"><img src="img/heart-pulse-fill.svg" alt="" width="32" height="32"></span>
+      <span><strong>Vitalis</strong><small>Gestão de consultório</small></span>
+    </a>
+    <a class="finance-back" href="consultorio.html">Voltar ao consultório</a>
+  </div>
+</header>
+<main class="finance-main">
+  <div class="finance-heading">
+    <div><p class="finance-eyebrow">Consultório profissional</p><h1>Financeiro</h1><p class="finance-subtitle">Acompanhe contas, recebimentos e o caixa do consultório.</p></div>
+    <span class="finance-environment" role="note"><span aria-hidden="true">●</span> Ambiente sintético</span>
+  </div>
+  <p class="finance-notice">Registros manuais não processam pagamentos. Cobranças eletrônicas são apenas simulações.</p>
+  <p id="finance-status" role="status" aria-live="polite">Verificando autorização…</p>
+  <section id="recovery-gate" class="finance-warning" role="alert" hidden></section>
+  <section id="finance-workspace" hidden>
+    <nav id="finance-tabs" class="finance-tabs" aria-label="Seções financeiras">
+      <button data-tab="overview">Visão geral</button>
+      <button data-tab="receber">Contas a receber</button>
+      <button data-tab="pagar">Contas a pagar</button>
+      <button data-tab="movimentos">Movimentações</button>
+      <button data-tab="cobrancas">Cobranças</button>
+      <button data-tab="relatorios">Relatórios básicos</button>
+      <button data-tab="pendentes">Operações pendentes</button>
+    </nav>
+    <section id="finance-content" aria-live="polite"></section>
+  </section>
+</main>
+<dialog id="finance-dialog" aria-labelledby="dialog-title">
+  <form id="finance-form">
+    <p class="finance-eyebrow">Financeiro</p><h2 id="dialog-title"></h2>
+    <div id="dialog-fields"></div><p id="dialog-status" role="alert"></p>
+    <div class="finance-actions dialog-actions">
+      <button type="button" id="dialog-cancel">Fechar</button>
+      <button type="button" id="dialog-check" hidden>Consultar operação</button>
+      <button type="submit" id="dialog-submit">Confirmar</button>
+    </div>
+  </form>
+</dialog>
+<script src="js/vitalis-client.js"></script><script src="js/main.js"></script>
+<script src="js/finance-simulation.js"></script><script src="js/financeiro.js"></script>
+</body>
+</html>

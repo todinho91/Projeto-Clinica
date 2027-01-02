@@ -45,14 +45,25 @@ test('API financeira em MySQL 8 descartável', { skip: process.env.FINANCE_API_T
         pool = require('../config/database');
         server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
         const base = 'http://127.0.0.1:' + server.address().port + '/api/financeiro/v1';
-        const token = f => auth.clinicToken(f.user, f.clinic, 1, 1);
+        const tokens=new Map();
+        const token = f => {
+            const key=f.clinic+':'+f.user;
+            if(!tokens.has(key))tokens.set(key,auth.clinicToken(f.user,f.clinic,1,1));
+            return tokens.get(key);
+        };
         async function request(f, method, route, data, key, proof) {
             const res = await fetch(base + route, { method, headers: {
                 Authorization: 'Bearer ' + token(f), 'Content-Type': 'application/json',
                 ...(key ? { 'Idempotency-Key': key } : {}),
                 ...(proof ? { 'Operation-Proof': proof } : {})
             }, ...(data ? { body: JSON.stringify(data) } : {}) });
-            return { status: res.status, body: await res.json() };
+            const body=await res.json();
+            if(res.status===200 && method==='POST' && (route==='/obrigacoes' || /^\/operacoes\/[^/]+\/executar$/.test(route))) {
+                const ack=await fetch(base+'/recuperacao/'+body.id+'/confirmar-leitura',{method:'POST',
+                    headers:{Authorization:'Bearer '+token(f),'Content-Type':'application/json'},body:'{}'});
+                assert.equal(ack.status,200);
+            }
+            return { status:res.status,body };
         }
         async function prepare(f, tipo) {
             const r = await request(f, 'POST', '/operacoes/preparar', { tipo });
@@ -153,6 +164,38 @@ test('API financeira em MySQL 8 descartável', { skip: process.env.FINANCE_API_T
         } finally { await blocker.rollback().catch(() => {}); await blocker.end(); }
         assert.ok([401, 403].includes((await request(a, 'GET', '/caixa')).status));
         assert.equal((await request(b, 'GET', '/caixa')).body.caixa.saldo_centavos, '-2000');
+        // B3: modalidade é auditada atomicamente e herdada pelo estorno.
+        const cards = await fixture('104');
+        const createdCard = await run(cards, 'criar', expense);
+        const cardId = createdCard.body.eventos[0].obrigacao_id;
+        const cardBody = { id: cardId, versao: 1, valor_centavos: '2000', meio: 'cartao',
+            modalidade_cartao: 'credito', efetivado_em: effective() };
+        assert.equal((await run(cards, 'baixar', { ...cardBody, meio: 'pix' })).status, 400);
+        const cardPayment = await run(cards, 'baixar', cardBody);
+        assert.equal(cardPayment.status, 200, JSON.stringify(cardPayment.body));
+        const cardMove = cardPayment.body.eventos[0].movimento_id;
+        assert.equal((await run(cards, 'estornar', { id: cardMove, versao: 2, valor_centavos: '500',
+            efetivado_em: effective(), confirmacao: true, motivo: 'Devolução sintética' })).status, 200);
+        const cardLedger = await request(cards, 'GET', '/movimentos');
+        assert.deepEqual(cardLedger.body.movimentos.map(m => m.modalidade_cartao), ['credito','credito']);
+        const summary = await request(cards, 'GET', '/resumo?inicio=' + today + '&fim=' + today);
+        assert.equal(summary.body.competencia_e_caixa.despesas_pagas, '1500');
+        assert.equal(summary.body.competencia_e_caixa.a_pagar, '3500');
+        assert.equal(summary.body.saldo_caixa, '-1500');
+        const periodLedger = await request(cards, 'GET', '/movimentos?inicio=' + today + '&fim=' + today);
+        assert.equal(periodLedger.body.movimentos.length, 2);
+        assert.equal((await request(cards, 'GET', '/movimentos?inicio=2026-02-30&fim=2026-03-01')).status, 400);
+        assert.ok([401,403].includes((await request(a, 'GET', '/capacidade')).status));
+        assert.equal((await request(secretary, 'GET', '/capacidade')).status, 403);
+        assert.equal((await request(b, 'GET', '/obrigacoes/' + cardId + '/historico')).status, 404);
+        const hist = await request(cards, 'GET', '/obrigacoes/' + cardId + '/historico?limite=2');
+        assert.equal(hist.body.eventos.length, 2);
+        assert.ok(hist.body.proximo_apos);
+        const hist2 = await request(cards, 'GET', '/obrigacoes/' + cardId + '/historico?limite=2&corte=' + hist.body.corte + '&apos=' + encodeURIComponent(hist.body.proximo_apos));
+        assert.equal(hist2.body.eventos.length, 1);
+        assert.equal((await request(cards, 'GET', '/locais')).status, 200);
+        assert.equal((await request(cards, 'GET', '/consultas')).status, 200);
+        assert.equal((await request(cards, 'GET', '/resumo?inicio=2026-02-30&fim=2026-03-01')).status, 400);
         const sessionFixture = await fixture('103');
         const bcrypt = require('bcryptjs');
         await c.execute('UPDATE usuarios SET senha_hash=?,auth_versao=3 WHERE id=?',

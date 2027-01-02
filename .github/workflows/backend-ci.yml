@@ -4,6 +4,11 @@ on:
   pull_request:
     paths:
       - "backend/**"
+      - "financeiro.html"
+      - "consultorio.html"
+      - "js/finance*.js"
+      - "css/financeiro.css"
+      - "tests/financeiro.browser.test.cjs"
       - "js/prontuario-experimental.js"
       - "js/vitalis-client.js"
       - "css/prontuario-experimental.css"
@@ -216,7 +221,7 @@ jobs:
           retention-days: 7
 
   agenda-browser-homologation:
-    if: github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'feature/vitalis-m5-03b-agenda-ui' || github.event.pull_request.head.ref == 'feature/vitalis-m6-01a-professional-identity' || github.event.pull_request.head.ref == 'feat/vitalis-56-ux-calendar' || github.event.pull_request.head.ref == 'feat/vitalis-56-fin-b2')
+    if: github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'feature/vitalis-m5-03b-agenda-ui' || github.event.pull_request.head.ref == 'feature/vitalis-m6-01a-professional-identity' || github.event.pull_request.head.ref == 'feat/vitalis-56-ux-calendar' || github.event.pull_request.head.ref == 'feat/vitalis-56-fin-b2' || github.event.pull_request.head.ref == 'feat/vitalis-56-fin-b3')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
@@ -248,7 +253,7 @@ jobs:
           retention-days: 7
 
   professional-identity-browser:
-    if: github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'feature/vitalis-m6-01a-professional-identity' || github.event.pull_request.head.ref == 'feat/vitalis-56-fin-b2')
+    if: github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'feature/vitalis-m6-01a-professional-identity' || github.event.pull_request.head.ref == 'feat/vitalis-56-fin-b2' || github.event.pull_request.head.ref == 'feat/vitalis-56-fin-b3')
     services:
       mysql:
         image: mysql:8.0
@@ -454,3 +459,264 @@ jobs:
       - run: npm ci
       - name: Run dedicated regression
         run: env "${{ matrix.flag }}=1" node --test "test/${{ matrix.suite }}.integration.test.js"
+
+  financial-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Validate visual review script
+        run: bash -n scripts/vitalis-homologar-56-fin-b3.sh
+      - name: Install isolated browser and assets
+        run: |
+          npm install --prefix "$RUNNER_TEMP/vitalis-finance-browser" --no-save --package-lock=false playwright@1.56.1 bootstrap@5.3.3 bootstrap-icons@1.11.3
+          "$RUNNER_TEMP/vitalis-finance-browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Test synthetic financial interface
+        run: |
+          VITALIS_PLAYWRIGHT_MODULE="$RUNNER_TEMP/vitalis-finance-browser/node_modules/playwright" \
+          VITALIS_BROWSER_ASSETS="$RUNNER_TEMP/vitalis-finance-browser/node_modules" \
+          FINANCE_SCREENSHOTS="$GITHUB_WORKSPACE/finance-screenshots" \
+          node --test tests/financeiro.browser.test.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vitalis-financeiro-sintetico
+          path: finance-screenshots/*.png
+          if-no-files-found: warn
+          retention-days: 7
+
+  financial-integrated-b3:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: vitalis-ci-root-password
+          MYSQL_ROOT_HOST: "%"
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pvitalis-ci-root-password"
+          --health-interval=10s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install MySQL client and tools
+        run: sudo apt-get update && sudo apt-get install -y default-mysql-client iproute2
+      - name: Install isolated Chromium
+        run: |
+          npm install --prefix "$RUNNER_TEMP/b3-browser" --no-save --package-lock=false playwright@1.56.1 bootstrap@5.3.3 bootstrap-icons@1.11.3 axe-core@4.10.3
+          "$RUNNER_TEMP/b3-browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Prepare approved R3 visual baseline
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin 6114a20aeff5a00ce5cc197d4f24c772499dbd35
+          mkdir -p "$RUNNER_TEMP/vitalis-r3"
+          git archive 6114a20aeff5a00ce5cc197d4f24c772499dbd35 | tar -x -C "$RUNNER_TEMP/vitalis-r3"
+      - name: Run complete disposable review script and integrated browser
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf 'root\nvitalis-ci-root-password\n3306\n' > "$RUNNER_TEMP/b3-input"
+          bash scripts/vitalis-homologar-56-fin-b3.sh "$(git rev-parse HEAD)" < "$RUNNER_TEMP/b3-input" > "$RUNNER_TEMP/b3-script.log" 2>&1 &
+          pid=$!
+          before_pid=
+          cleanup() {
+            [[ -z $before_pid ]] || kill "$before_pid" 2>/dev/null || true
+            kill -TERM "$pid" 2>/dev/null || true
+            wait "$pid" || true
+            grep -E 'Removendo somente|Remova manualmente|SHA divergente|API falhou' "$RUNNER_TEMP/b3-script.log" || true
+            MYSQL_PWD=vitalis-ci-root-password mysql -h 127.0.0.1 -uroot -N -e "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='vitalis_finance_b2_test'" | grep -qx 0
+          }
+          trap cleanup EXIT
+          for i in {1..180}; do
+            kill -0 "$pid" || { cat "$RUNNER_TEMP/b3-script.log"; exit 1; }
+            if grep -q 'Acessos sintéticos em' "$RUNNER_TEMP/b3-script.log" && curl -fsS http://127.0.0.1:5500/login.html >/dev/null; then break; fi
+            sleep 2
+          done
+          credentials=$(sed -n 's/^Acessos sintéticos em //p' "$RUNNER_TEMP/b3-script.log")
+          test -f "$credentials"
+          VITALIS_PLAYWRIGHT_MODULE="$RUNNER_TEMP/b3-browser/node_modules/playwright" \
+          VITALIS_BROWSER_ASSETS="$RUNNER_TEMP/b3-browser/node_modules" \
+          FINANCE_CREDENTIALS="$credentials" FINANCE_TEST_DB_PASSWORD=vitalis-ci-root-password \
+          FINANCE_SCREENSHOTS="$GITHUB_WORKSPACE/finance-integrado-shots" \
+          node --test tests/financeiro-integrado.browser.test.cjs
+          python3 -m http.server 5501 --bind 127.0.0.1 --directory "$RUNNER_TEMP/vitalis-r3" > "$RUNNER_TEMP/b3-before-web.log" 2>&1 &
+          before_pid=$!
+          for i in {1..20}; do
+            if curl -fsS http://127.0.0.1:5501/financeiro.html >/dev/null; then break; fi
+            sleep 1
+          done
+          VITALIS_PLAYWRIGHT_MODULE="$RUNNER_TEMP/b3-browser/node_modules/playwright" \
+          VITALIS_BROWSER_ASSETS="$RUNNER_TEMP/b3-browser/node_modules" \
+          VITALIS_AXE_PATH="$RUNNER_TEMP/b3-browser/node_modules/axe-core/axe.min.js" \
+          FINANCE_CREDENTIALS="$credentials" FINANCE_BEFORE_ROOT="$RUNNER_TEMP/vitalis-r3" \
+          FINANCE_SCREENSHOTS="$GITHUB_WORKSPACE/finance-visual-shots" \
+          node --test tests/financeiro-visual.browser.test.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vitalis-financeiro-integrado
+          path: finance-integrado-shots/*.png
+          if-no-files-found: warn
+          retention-days: 7
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vitalis-financeiro-r4-visual
+          path: finance-visual-shots/*.png
+          if-no-files-found: warn
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vitalis-financeiro-r4-script-log
+          path: ${{ runner.temp }}/b3-script.log
+          if-no-files-found: warn
+          retention-days: 14
+
+  financial-r5-visual:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: vitalis-ci-root-password
+          MYSQL_ROOT_HOST: "%"
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pvitalis-ci-root-password"
+          --health-interval=10s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install MySQL client and tools
+        run: sudo apt-get update && sudo apt-get install -y default-mysql-client iproute2
+      - name: Install isolated Chromium
+        run: |
+          npm install --prefix "$RUNNER_TEMP/r5-browser" --no-save --package-lock=false playwright@1.56.1 bootstrap@5.3.3 bootstrap-icons@1.11.3
+          "$RUNNER_TEMP/r5-browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Validate R5 with disposable MySQL 8
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf 'root\nvitalis-ci-root-password\n3306\n' > "$RUNNER_TEMP/r5-input"
+          bash scripts/vitalis-homologar-56-fin-b3.sh "$(git rev-parse HEAD)" < "$RUNNER_TEMP/r5-input" > "$RUNNER_TEMP/r5-script.log" 2>&1 &
+          pid=$!
+          cleanup() {
+            kill -TERM "$pid" 2>/dev/null || true
+            wait "$pid" || true
+            MYSQL_PWD=vitalis-ci-root-password mysql -h 127.0.0.1 -uroot -N -e "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='vitalis_finance_b2_test'" | grep -qx 0
+          }
+          trap cleanup EXIT
+          for i in {1..180}; do
+            kill -0 "$pid" || { cat "$RUNNER_TEMP/r5-script.log"; exit 1; }
+            if grep -q 'Acessos sintéticos em' "$RUNNER_TEMP/r5-script.log" && curl -fsS http://127.0.0.1:5500/login.html >/dev/null; then break; fi
+            sleep 2
+          done
+          credentials=$(sed -n 's/^Acessos sintéticos em //p' "$RUNNER_TEMP/r5-script.log")
+          test -f "$credentials"
+          VITALIS_PLAYWRIGHT_MODULE="$RUNNER_TEMP/r5-browser/node_modules/playwright" \
+          VITALIS_BROWSER_ASSETS="$RUNNER_TEMP/r5-browser/node_modules" \
+          FINANCE_CREDENTIALS="$credentials" FINANCE_SCREENSHOTS="$GITHUB_WORKSPACE/finance-r5-shots" \
+          node --test tests/financeiro-r5.browser.test.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vitalis-financeiro-r5-visual
+          path: finance-r5-shots/*.png
+          if-no-files-found: warn
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vitalis-financeiro-r5-script-log
+          path: ${{ runner.temp }}/r5-script.log
+          if-no-files-found: warn
+          retention-days: 14
+
+  financial-r6-visual:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: vitalis-ci-root-password
+          MYSQL_ROOT_HOST: "%"
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pvitalis-ci-root-password"
+          --health-interval=10s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install MySQL client and tools
+        run: sudo apt-get update && sudo apt-get install -y default-mysql-client iproute2
+      - name: Install isolated Chromium
+        run: |
+          npm install --prefix "$RUNNER_TEMP/r6-browser" --no-save --package-lock=false playwright@1.56.1 bootstrap@5.3.3 bootstrap-icons@1.11.3 axe-core@4.10.3
+          "$RUNNER_TEMP/r6-browser/node_modules/.bin/playwright" install --with-deps chromium firefox
+      - name: Validate R6 with disposable MySQL 8
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf 'root\nvitalis-ci-root-password\n3306\n' > "$RUNNER_TEMP/r6-input"
+          bash scripts/vitalis-homologar-56-fin-b3.sh "$(git rev-parse HEAD)" < "$RUNNER_TEMP/r6-input" > "$RUNNER_TEMP/r6-script.log" 2>&1 &
+          pid=$!
+          cleanup() {
+            kill -TERM "$pid" 2>/dev/null || true
+            wait "$pid" || true
+            MYSQL_PWD=vitalis-ci-root-password mysql -h 127.0.0.1 -uroot -N -e "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='vitalis_finance_b2_test'" | grep -qx 0
+          }
+          trap cleanup EXIT
+          for i in {1..180}; do
+            kill -0 "$pid" || { cat "$RUNNER_TEMP/r6-script.log"; exit 1; }
+            if grep -q 'Acessos sintéticos em' "$RUNNER_TEMP/r6-script.log" && curl -fsS http://127.0.0.1:5500/login.html >/dev/null; then break; fi
+            sleep 2
+          done
+          credentials=$(sed -n 's/^Acessos sintéticos em //p' "$RUNNER_TEMP/r6-script.log")
+          test -f "$credentials"
+          mkdir -p "$RUNNER_TEMP/vitalis-r6-before"
+          git archive 524afdabd38aa1c5f41de7504a530fc90271302c financeiro.html css/financeiro.css | tar -x -C "$RUNNER_TEMP/vitalis-r6-before"
+          VITALIS_AXE_PATH="$RUNNER_TEMP/r6-browser/node_modules/axe-core/axe.min.js" \
+          FINANCE_BEFORE_ROOT="$RUNNER_TEMP/vitalis-r6-before" FINANCE_TEST_DB_PASSWORD=vitalis-ci-root-password \
+          VITALIS_PLAYWRIGHT_MODULE="$RUNNER_TEMP/r6-browser/node_modules/playwright" \
+          VITALIS_BROWSER_ASSETS="$RUNNER_TEMP/r6-browser/node_modules" \
+          FINANCE_CREDENTIALS="$credentials" FINANCE_SCREENSHOTS="$GITHUB_WORKSPACE/finance-r6-shots" \
+          node --test tests/financeiro-r6.browser.test.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vitalis-financeiro-r6-visual
+          path: finance-r6-shots/*.png
+          if-no-files-found: warn
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vitalis-financeiro-r6-script-log
+          path: ${{ runner.temp }}/r6-script.log
+          if-no-files-found: warn
+          retention-days: 14

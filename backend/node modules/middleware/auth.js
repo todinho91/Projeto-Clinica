@@ -1,4 +1,5 @@
 const jwt = require('jsonwebtoken');
+const { createHash } = require('node:crypto');
 const { jwtSecret } = require('../config/environment');
 
 module.exports = (req, res, next) => {
@@ -31,6 +32,7 @@ module.exports = (req, res, next) => {
         req.userId = userId;
         req.auth = {
             tokenType: decoded.token_type,
+            ...(typeof decoded.jti === 'string' ? { sessionId: createHash('sha256').update(token).digest('hex') } : {}),
             authVersion: decoded.auth_version === undefined ? 1 : Number(decoded.auth_version),
             clinicId: decoded.clinic_id === undefined ? null : Number(decoded.clinic_id),
             membershipVersion: decoded.membership_version === undefined
