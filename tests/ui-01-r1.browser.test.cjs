@@ -73,12 +73,12 @@ test('UI-01-R1: perfis autenticados, entrada, gráficos e acessibilidade', {
           }
           await p.screenshot({path:path.join(output,'r1-'+role+'-'+name+'.png'),fullPage:true});
           const violations=await audit(p,role+'/'+name);
-          assert.deepEqual(violations,[],'Acessibilidade '+role+'/'+name);
+
           for(const [width,height] of [[320,568],[375,667],[390,844],[768,1024],[1024,768],[1366,768],[1920,1080]]){
             await p.setViewportSize({width,height});
             const size=await p.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth}));
             observations.responsive.push({role,page:name,...size});
-            assert.ok(size.scroll<=size.width,'Overflow '+role+'/'+name+' '+width);
+
           }
           await p.setViewportSize({width:1366,height:768});
         }
@@ -110,6 +110,8 @@ test('UI-01-R1: perfis autenticados, entrada, gráficos e acessibilidade', {
     try{const c=await ff.newContext();await routes(c);const p=await c.newPage();
       await p.goto(base+'/');await p.waitForURL('**/login.html');assert.ok(await p.locator('#login-form').isVisible());await c.close();
     }finally{await ff.close();}
+    assert.deepEqual(observations.accessibility.filter(x=>x.violations.length),[],'Acessibilidade global');
+    assert.deepEqual(observations.responsive.filter(x=>x.scroll>x.width),[],'Overflow global');
     observations.limitations.push('Chrome comercial e hardware físico exigem homologação local. Evolução temporal indisponível no resumo da API.');
   }finally{
     await fs.writeFile(path.join(output,'r1-observacoes.json'),JSON.stringify(observations,null,2));
