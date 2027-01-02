@@ -93,7 +93,7 @@ test('UI-01: comparação visual, acessibilidade e navegação sintética', {
         await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
         await page.getByRole('button', { name: 'Contas a receber', exact: true }).click();
         await page.getByRole('button', { name: 'Nova receita', exact: true }).click();
-        assert.equal(await page.getByRole('dialog').isVisible(), true);
+        await page.getByRole('dialog').waitFor({ state: 'visible' });
         await page.getByRole('button', { name: 'Fechar', exact: true }).click();
         await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
         await context.close();
