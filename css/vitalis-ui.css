@@ -312,3 +312,4 @@ h1, h2, h3, h4 { color: var(--ui-ink); letter-spacing: -.025em; }
   animation:login-wait .7s linear infinite; vertical-align:-.1em;
 }
 @keyframes login-wait { to { transform:rotate(360deg); } }
+.auth-input > svg { z-index:2; }
