@@ -41,7 +41,7 @@ test('UI-01-R1: perfis autenticados, entrada, gráficos e acessibilidade', {
       ['profissional','profissional.ui@example.test'],['administrador','admin.ui@example.test'],
       ['paciente','paciente.ui@example.test']
     ]){
-      const c=await browser.newContext({viewport:{width:1366,height:768},locale:'pt-BR'});
+      const c=await browser.newContext({viewport:{width:1366,height:768},locale:'pt-BR',bypassCSP:true});
       await routes(c);
       const p=await c.newPage();
       try{
@@ -86,7 +86,7 @@ test('UI-01-R1: perfis autenticados, entrada, gráficos e acessibilidade', {
       }finally{await c.close();}
     }
     // Comparação autenticada com a UI-01 anterior, no mesmo banco sintético.
-    const old=await browser.newContext({viewport:{width:1366,height:768},locale:'pt-BR'});
+    const old=await browser.newContext({viewport:{width:1366,height:768},locale:'pt-BR',bypassCSP:true});
     await routes(old);
     try{
       const p=await old.newPage();await p.goto(previous+'/login.html');

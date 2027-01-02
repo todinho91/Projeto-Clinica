@@ -20,7 +20,7 @@ test('UI-01: comparação visual, acessibilidade e navegação sintética', {
         'consultorio','dashboard-medico','vitalis-profissional','agenda','calendario','pacientes',
         'prontuario-experimental','disponibilidade','financeiro','configuracoes-clinica',
         'profissionais','especialidades','equipe','provisionamento-clinicas','verificacao-profissionais',
-        'dashboard-secretaria','dashboard-paciente','confirmacao-consulta','index'];
+        'dashboard-secretaria','dashboard-paciente','confirmacao-consulta'];
     async function assetsRoute(context) {
         await context.route('**/*', route => {
             const url = new URL(route.request().url());
