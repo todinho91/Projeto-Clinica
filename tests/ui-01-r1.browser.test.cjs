@@ -36,6 +36,17 @@ test('UI-01-R1: perfis autenticados, entrada, gráficos e acessibilidade', {
     return violations;
   }
   try{
+    // Páginas públicas e estados de acesso disponíveis sem credenciais.
+    const publicContext=await browser.newContext({viewport:{width:1366,height:768},bypassCSP:true});
+    await routes(publicContext);
+    try{
+      const p=await publicContext.newPage();
+      for(const name of ['register.html','cadastro-profissional.html','aceitar-convite.html','confirmacao-consulta.html']){
+        await p.goto(base+'/'+name,{waitUntil:'networkidle'});
+        await audit(p,'publico/'+name);
+        await p.screenshot({path:path.join(output,'r1-publico-'+name+'.png'),fullPage:true});
+      }
+    }finally{await publicContext.close();}
     for(const [role,email] of [
       ['titular','titular.b3@example.test'],['secretaria','secretaria.ui@example.test'],
       ['profissional','profissional.ui@example.test'],['administrador','admin.ui@example.test'],
@@ -86,6 +97,20 @@ test('UI-01-R1: perfis autenticados, entrada, gráficos e acessibilidade', {
         await p.goto(base+'/index.html');await p.waitForURL('**/login.html');
       }finally{await c.close();}
     }
+    // Vídeo curto de foco e hover, sem registrar credenciais ou login.
+    const videoContext=await browser.newContext({viewport:{width:1366,height:768},
+      recordVideo:{dir:path.join(output,'videos'),size:{width:1366,height:768}}});
+    await routes(videoContext);
+    try{
+      const p=await videoContext.newPage();await p.goto(base+'/login.html');
+      await p.locator('#email').fill('titular.b3@example.test');await p.locator('#senha').fill(password);
+      await p.locator('#login-form button[type=submit]').click();await p.waitForURL('**/consultorio.html');
+      await p.goto(base+'/financeiro.html');await p.locator('.finance-cash-hero').waitFor();
+      for(const tab of ['Contas a receber','Cobranças','Visão geral']){
+        const b=p.getByRole('button',{name:tab,exact:true});await b.hover();await p.waitForTimeout(450);
+        await b.click();await p.waitForTimeout(450);
+      }
+    }finally{await videoContext.close();}
     // Comparação autenticada com a UI-01 anterior, no mesmo banco sintético.
     const old=await browser.newContext({viewport:{width:1366,height:768},locale:'pt-BR',bypassCSP:true});
     await routes(old);
