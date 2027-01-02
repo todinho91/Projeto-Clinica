@@ -292,3 +292,7 @@ h1, h2, h3, h4 { color: var(--ui-ink); letter-spacing: -.025em; }
   body:has(#profissional-form) .vitalis-management-grid { grid-template-columns:minmax(0,1fr); }
   body:has(#profissional-form) .vitalis-management-form { position:static; }
 }
+.vitalis-calendar-timeline-date[aria-current="date"],
+.vitalis-calendar-page button[data-calendar-date][aria-current="date"] {
+  color:#10499b; background:#e1efff;
+}
