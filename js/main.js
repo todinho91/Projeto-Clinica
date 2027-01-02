@@ -238,18 +238,6 @@ function renderWorkspaceNavigation(clinic) {
             fragment.append(link);
         });
         navigation.replaceChildren(fragment);
-        if (page === 'consultorio.html' && VitalisCore.isPracticeOwner(clinic)) {
-            const token = session.clinicToken;
-            const link = document.createElement('a');
-            link.id = 'finance-nav';
-            link.href = 'financeiro.html';
-            link.hidden = true;
-            link.innerHTML = '<i class="bi bi-wallet2" aria-hidden="true"></i> Financeiro';
-            navigation.prepend(link);
-            apiRequest('/financeiro/v1/capacidade').then(cap => {
-                if (session.clinicToken === token && cap.autorizado && cap.ambiente === 'sintetico') link.hidden = false;
-            }).catch(() => {});
-        }
         navigation.dataset.ready = 'true';
     });
     const home = VitalisCore.dashboardForRole(clinic.papel, clinic);
@@ -1760,6 +1748,7 @@ function setupLoginPage() {
         event.preventDefault();
         const errorElement = document.getElementById('error-message');
         errorElement.textContent = '';
+        form.setAttribute('aria-busy', 'true');
         try {
             const data = await apiRequest('/auth/login', {
                 method: 'POST',
@@ -1805,6 +1794,8 @@ function setupLoginPage() {
             window.location.assign('select-clinic.html');
         } catch (error) {
             errorElement.textContent = error.message;
+        } finally {
+            form.removeAttribute('aria-busy');
         }
     });
 }

@@ -1,0 +1,100 @@
+/* UI-01-R2-B. Scoped to authenticated workspace pages. */
+.premium-hero {
+  position:relative; isolation:isolate; overflow:hidden; display:flex; flex-wrap:wrap;
+  align-items:center; min-height:150px; gap:12px; padding:clamp(20px,3vw,38px);
+  padding-right:clamp(100px,21vw,300px); margin-bottom:24px;
+  border:1px solid #245b90; border-radius:22px;
+  background:radial-gradient(ellipse at 95% 10%,#287fb4 0,transparent 43%),
+    linear-gradient(115deg,#123459,#15558c 65%,#1678a0);
+  box-shadow:0 8px 22px rgb(16 56 94 / 15%); color:#fff;
+}
+.premium-hero h1,.premium-hero h2,.premium-hero p,.premium-hero .vitalis-eyebrow,
+.premium-hero .finance-eyebrow,.premium-hero .finance-subtitle { color:#fff; }
+.premium-hero h1 { font-size:clamp(1.7rem,3vw,2.7rem); letter-spacing:-.045em; }
+.premium-hero p { max-width:65ch; line-height:1.5; }
+.premium-hero .vitalis-eyebrow,.premium-hero .finance-eyebrow { color:#c4e7ff; letter-spacing:.12em; }
+.premium-hero > :not(.premium-art) { position:relative; z-index:1; }
+.premium-hero .finance-environment { color:#153d64; background:#e3f3ff; }
+.premium-art { position:absolute; right:0; top:0; bottom:0; width:clamp(92px,22%,260px);
+  display:grid; place-items:center; pointer-events:none; z-index:0; }
+.premium-art::before,.premium-art::after { content:""; position:absolute; border:1px solid rgb(204 239 255 / 25%); border-radius:50%; }
+.premium-art::before { width:95%; aspect-ratio:1; }
+.premium-art::after { width:72%; aspect-ratio:1; background:rgb(189 232 255 / 9%); }
+.premium-art-frame { width:68%; aspect-ratio:1.25; position:relative; z-index:1;
+  border:1px solid #b2e1ff; border-radius:14px; background:linear-gradient(145deg,#a9dff4,#56a3ca);
+  box-shadow:5px 7px 0 rgb(6 47 78 / 20%); display:grid; place-items:center; transform:rotate(-5deg); }
+.premium-art-frame svg { width:46%; height:auto; fill:none; stroke:#174f7e; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+.premium-art-lines { position:absolute; top:12%; left:12%; width:44%; height:7%; background:#e0f5ff; border-radius:8px; }
+.premium-art-lines::after { content:""; position:absolute; top:850%; width:75%; height:75%; background:#d1edfa; border-radius:8px; }
+.vitalis-dashboard-body .vitalis-panel,.vitalis-dashboard-body .vitalis-metric-card,
+.vitalis-practice-metrics article,.finance-card,.finance-panel,.finance-row {
+  box-shadow:0 2px 5px rgb(18 52 83 / 4%),0 8px 18px rgb(18 52 83 / 6%);
+}
+.premium-nav-group { margin:4px 0; }
+.premium-nav-group > summary { cursor:pointer; color:#a9c7e4; font-size:.68rem; font-weight:750;
+  letter-spacing:.11em; text-transform:uppercase; padding:.55rem .8rem; }
+.premium-nav-group > a { padding:.55rem .8rem; font-size:.88rem; }
+.premium-nav-icon { width:19px; height:19px; flex:none; stroke:currentColor; fill:none; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+.premium-help { display:flex; align-items:center; gap:.65rem; }
+.premium-collapse,.premium-finance-menu { border:1px solid #bfd1e5; border-radius:9px; background:#fff; color:#174b80; padding:.45rem .7rem; cursor:pointer; }
+.premium-collapsed .vitalis-sidebar { width:72px; }
+.premium-collapsed .vitalis-sidebar .offcanvas-body,
+.premium-collapsed .vitalis-sidebar > .vitalis-nav { overflow:hidden; }
+.premium-collapsed .vitalis-sidebar .vitalis-brand { padding-inline:12px; }
+.premium-collapsed .vitalis-sidebar .vitalis-brand > :not(.vitalis-brand-mark),
+.premium-collapsed .vitalis-sidebar .vitalis-clinic-card,
+.premium-collapsed .premium-nav-group > summary,
+.premium-collapsed .vitalis-sidebar-footer { display:none; }
+.premium-collapsed .premium-nav-group > a { font-size:0; gap:0; justify-content:center; padding:.7rem; }
+.premium-collapsed .premium-nav-group > a i,.premium-collapsed .premium-nav-group > a svg { font-size:1.15rem; }
+.premium-collapsed .vitalis-dashboard-content { margin-left:72px; }
+.premium-finance-shell { padding-left:278px; }
+.premium-finance-sidebar { position:fixed; inset:0 auto 0 0; z-index:1040; }
+.premium-finance-sidebar .vitalis-brand { padding:20px 16px; text-decoration:none; }
+.premium-finance-sidebar .vitalis-brand-mark { display:grid; place-items:center; }
+.premium-finance-sidebar img { filter:brightness(0) invert(1); }
+.premium-finance-shell.premium-collapsed { padding-left:72px; }
+.premium-guide { position:fixed; z-index:1090; width:min(350px,calc(100vw - 24px)); padding:18px;
+  border:1px solid #adc8e5; border-radius:16px; color:#142b49; background:#fff;
+  box-shadow:0 12px 38px rgb(12 39 68 / 25%); max-height:calc(100dvh - 24px); overflow:auto; }
+.premium-guide h2 { font-size:1.2rem; margin:4px 24px 8px 0; }
+.premium-guide p { font-size:.9rem; line-height:1.45; margin:0 0 12px; }
+.premium-guide .premium-guide-progress { color:#48617b; font-size:.75rem; font-weight:700; }
+.premium-guide-actions { display:flex; flex-wrap:wrap; gap:6px; }
+.premium-guide button { padding:7px 11px; border-radius:8px; cursor:pointer; font-size:.85rem; font-weight:650; }
+.premium-guide .premium-primary { background:#125bc4; color:white; border:1px solid #125bc4; }
+.premium-guide .premium-secondary,.premium-help { background:#f2f7fd; color:#174b80; border:1px solid #c5d7ec; }
+.premium-guide .premium-close { position:absolute; top:8px; right:8px; border:0; background:transparent; color:#284965; font-size:1.2rem; }
+.premium-guide button:disabled { opacity:.55; cursor:default; }
+.premium-help-panel { top:12%; right:12px; }
+.premium-help-panel button { margin:3px; }
+.premium-guide-target { outline:3px solid #1682d1 !important; outline-offset:3px; }
+.vitalis-sidebar-footer .premium-help { color:#cce5fb; background:transparent; border:0; }
+@media (hover:hover) and (prefers-reduced-motion:no-preference) {
+  .premium-art-frame { transition:transform .18s ease; }
+  .premium-hero:hover .premium-art-frame { transform:rotate(0); }
+  .premium-nav-group a { transition:background-color .15s ease,box-shadow .15s ease; }
+}
+@media(max-width:991px) {
+  .premium-collapse { display:none; }
+  .premium-finance-shell,.premium-finance-shell.premium-collapsed { padding-left:0; }
+  .premium-finance-sidebar { display:none; }
+  .premium-mobile-open .premium-finance-sidebar { display:flex; width:min(278px,85vw); box-shadow:8px 0 32px #102a4360; }
+}
+@media(min-width:992px) { .premium-finance-menu { display:inline-flex; margin-right:8px; } }
+@media(max-width:600px) {
+  .premium-hero { padding:18px 85px 18px 16px; min-height:125px; border-radius:15px; }
+  .premium-art { width:78px; }
+  .premium-art-frame { border-radius:8px; }
+  .premium-hero h1 { font-size:1.6rem; }
+  .premium-hero p { font-size:.86rem; }
+}
+@media(prefers-reduced-motion:reduce) {
+  .premium-hero *,.premium-nav-group a,.premium-guide * { animation:none!important; transition:none!important; scroll-behavior:auto!important; }
+}
+
+.premium-finance-menu { border:1px solid #bfd1e5; border-radius:9px; background:#fff; color:#174b80; padding:.45rem .7rem; }
+.premium-finance-sidebar .premium-nav-group { overflow:visible; }
+@media(min-width:992px) {
+  .vitalis-clinical-page.premium-collapsed .vitalis-dashboard-content { margin-left:72px; }
+}

@@ -1,0 +1,315 @@
+/* Vitalis UI-01 — camada visual compartilhada. Carregar após os estilos do módulo. */
+:root {
+  --ui-primary: #125bc4;
+  --ui-primary-dark: #10499b;
+  --ui-accent: #38bdf8;
+  --ui-canvas: #eef5ff;
+  --ui-surface: #fff;
+  --ui-ink: #142b49;
+  --ui-muted: #48617b;
+  --ui-line: #d6e3f2;
+  --ui-success: #08785b;
+  --ui-danger: #b91c1c;
+  --ui-warning: #92500a;
+  --ui-radius: 16px;
+  --ui-shadow: 0 3px 8px rgb(20 43 73 / 4%), 0 12px 30px rgb(34 81 142 / 7%);
+  --ui-duration: 160ms;
+  --vitalis-navy: var(--ui-ink);
+  --vitalis-blue: var(--ui-primary);
+  --vitalis-canvas: var(--ui-canvas);
+  --vitalis-border: var(--ui-line);
+  --vitalis-text: var(--ui-ink);
+  --vitalis-muted: var(--ui-muted);
+}
+html { scroll-behavior: smooth; scrollbar-color: #1677ff #0a1f33; scrollbar-width: thin; }
+* { scrollbar-color: #1677ff #0a1f33; scrollbar-width: thin; }
+::-webkit-scrollbar { width: 9px; height: 9px; }
+::-webkit-scrollbar-track { background: #0a1f33; }
+::-webkit-scrollbar-thumb { background: #1677ff; border: 2px solid #0a1f33; border-radius: 10px; }
+::-webkit-scrollbar-thumb:hover { background: #48a3ff; }
+body {
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: var(--ui-ink);
+  -webkit-font-smoothing: antialiased;
+}
+body.vitalis-dashboard-body, body.bg-light {
+  background: radial-gradient(ellipse at 85% 0%, #e1efff 0, transparent 38%),
+    linear-gradient(150deg, #f5f9ff 0%, var(--ui-canvas) 62%, #f5f8fd 100%) !important;
+}
+h1, h2, h3, h4 { color: var(--ui-ink); letter-spacing: -.025em; }
+:focus-visible { outline: 3px solid var(--ui-primary) !important; outline-offset: 3px; }
+.vitalis-sidebar {
+  background: linear-gradient(165deg, #17395f 0%, #102943 48%, #0a1f33 100%);
+  box-shadow: 5px 0 24px rgb(20 43 73 / 10%);
+}
+.vitalis-sidebar .vitalis-brand, .vitalis-platform-topbar .vitalis-brand { color: #fff; }
+.vitalis-brand-mark {
+  border: 1px solid rgb(255 255 255 / 22%);
+  background: linear-gradient(135deg, #259deb, var(--ui-primary));
+  box-shadow: 0 5px 14px rgb(3 19 40 / 22%);
+}
+.vitalis-brand strong { letter-spacing: -.04em; }
+.vitalis-clinic-card { border-color: rgb(170 208 255 / 20%); background: rgb(255 255 255 / 7%); }
+.vitalis-nav a { position: relative; border: 1px solid transparent; }
+.vitalis-nav a:hover, .vitalis-nav a:focus-visible {
+  color: #fff; background: rgb(99 174 255 / 15%); border-color: rgb(136 196 255 / 20%);
+}
+.vitalis-nav a.active, .vitalis-nav a[aria-current="page"] {
+  color: #fff; background: linear-gradient(100deg, #225aa0, #204774);
+  border-color: #4675ac; box-shadow: inset 3px 0 #70c8ff;
+}
+.vitalis-nav a .bi, .vitalis-sidebar-footer .bi { font-size: 1.12rem; flex: none; }
+.vitalis-sidebar :focus-visible { outline-color: #8fd5ff !important; }
+.vitalis-topbar {
+  background: rgb(255 255 255 / 96%);
+  border-bottom-color: var(--ui-line);
+  box-shadow: 0 2px 12px rgb(20 43 73 / 4%);
+  backdrop-filter: none;
+}
+.vitalis-topbar-title span, .finance-eyebrow, .vitalis-eyebrow { color: var(--ui-primary); }
+.vitalis-welcome h1, .finance-heading h1 { font-weight: 750; letter-spacing: -.045em; }
+.vitalis-panel, .vitalis-metric-card, .vitalis-provisioning-card,
+.finance-card, .finance-panel, .finance-row, .finance-filters {
+  border-color: var(--ui-line);
+  border-radius: var(--ui-radius);
+  box-shadow: var(--ui-shadow);
+}
+.vitalis-metric-card, .finance-card { background: linear-gradient(150deg, #fff 55%, #f4f9ff); }
+.vitalis-metric-icon, .finance-card-icon, .vitalis-actions a > span {
+  border: 1px solid rgb(18 91 196 / 10%);
+}
+.vitalis-actions a:hover { color: var(--ui-primary); background: #f1f7ff; border-radius: 10px; }
+.vitalis-panel-header h2, .vitalis-section-heading h2 { font-weight: 730; }
+.btn, .finance-page button, .vitalis-confirm-button {
+  border-radius: 10px;
+  font-weight: 650;
+}
+.btn-primary, .vitalis-primary-button, .vitalis-refresh-button {
+  --bs-btn-bg: var(--ui-primary);
+  --bs-btn-border-color: var(--ui-primary);
+  --bs-btn-hover-bg: var(--ui-primary-dark);
+  --bs-btn-hover-border-color: var(--ui-primary-dark);
+  background-color: var(--ui-primary);
+  color: #fff;
+}
+.btn-outline-primary { --bs-btn-color: var(--ui-primary); --bs-btn-border-color: #94b5e3; --bs-btn-hover-bg: var(--ui-primary); }
+.form-control, .form-select, .finance-filters input, .finance-filters select,
+#dialog-fields input:not([type=radio]), #dialog-fields select, #dialog-fields textarea {
+  border-color: #b9cbe1;
+  border-radius: 10px;
+  background-color: #fff;
+  color: var(--ui-ink);
+}
+.form-control:focus, .form-select:focus {
+  border-color: var(--ui-primary);
+  box-shadow: 0 0 0 .2rem rgb(18 91 196 / 15%);
+}
+.table { --bs-table-color: var(--ui-ink); }
+.vitalis-management-table thead th, .vitalis-agenda-table thead th {
+  background: #edf5ff; color: #385475;
+}
+.vitalis-management-table tbody tr:hover, .vitalis-agenda-table tbody tr:hover {
+  background: #f5f9ff;
+}
+.alert, .modal-content, .vitalis-confirm-card, #finance-dialog { border-radius: var(--ui-radius); }
+.alert { border-width: 1px; }
+.vitalis-privacy-note, .finance-muted { color: var(--ui-muted); }
+.finance-page {
+  --ink: var(--ui-ink); --muted: var(--ui-muted); --blue: var(--ui-primary);
+  --blue-dark: var(--ui-primary-dark); --line: var(--ui-line);
+  --bg: var(--ui-canvas); --green: var(--ui-success); --red: var(--ui-danger);
+  background: radial-gradient(ellipse at 85% 0%, #e1efff, transparent 38%), var(--ui-canvas);
+}
+.finance-card[data-tone=featured] { background: linear-gradient(130deg, #e0efff, #fff); border-color: #aacbf2; }
+.finance-bar-track { height: 10px; background: #e4edf8; }
+.finance-bar-fill { background: linear-gradient(90deg, #125bc4, #238bd5); }
+.finance-bar-fill[data-tone=negative] { background: #b44653; }
+.finance-panel .finance-methods label:has(input:checked) { border-color: var(--ui-primary); }
+.finance-tabs button[aria-current=page] { background: #e0edff; border-color: #a8c7ef; }
+.finance-page .finance-primary, #dialog-submit { background: var(--ui-primary); border-color: var(--ui-primary); }
+.finance-page .finance-primary:hover:not(:disabled), #dialog-submit:hover:not(:disabled) { background: var(--ui-primary-dark); }
+.finance-brand img { filter: none; }
+.finance-warning, .finance-badge, .vitalis-status, .vitalis-team-badge { font-weight: 700; }
+
+/* Reações exclusivamente visuais para controles e superfícies interativas. */
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .btn, .vitalis-nav a, .finance-page button, .finance-methods label,
+  .vitalis-actions a, a .bi, button .bi, .vitalis-metric-icon, .finance-card-icon {
+    transition: color var(--ui-duration) ease, background-color var(--ui-duration) ease,
+      border-color var(--ui-duration) ease, box-shadow var(--ui-duration) ease, transform var(--ui-duration) ease;
+  }
+  a:hover .bi, button:not(:disabled):hover .bi { transform: translateY(-2px); }
+  a .bi, button .bi { display: inline-block; }
+  a.vitalis-metric-card:hover, .vitalis-actions a:hover {
+    box-shadow: 0 5px 16px rgb(18 91 196 / 12%);
+  }
+  .btn:not(:disabled):active, .finance-page button:not(:disabled):active { transform: scale(.98); }
+}
+[aria-busy=true] { cursor: progress; }
+.auth-shell { width: min(920px, calc(100% - 32px)); margin: 24px auto; display: grid; grid-template-columns: .9fr 1fr; border: 1px solid var(--ui-line); border-radius: 24px; overflow: hidden; box-shadow: var(--ui-shadow); background: #fff; }
+.login-container:has(.auth-shell) { min-height: 100vh; min-height: 100dvh; height: auto; }
+.auth-intro {
+  display: flex; flex-direction: column; justify-content: center; gap: 1rem;
+  padding: clamp(24px, 5vw, 52px); color: #fff;
+  background: radial-gradient(ellipse at 90% 0%, #226cb4, transparent 55%), linear-gradient(155deg, #173e6c, #0a1f33);
+}
+.auth-intro h1, .auth-intro p { color: #fff; margin: 0; }
+.auth-intro h1 { font-size: clamp(1.8rem, 3vw, 2.6rem); font-weight: 750; }
+.auth-intro p { color: #c7e0f9; line-height: 1.6; }
+.auth-intro img { width: 44px; height: 44px; filter: brightness(0) invert(1); }
+.auth-shell .auth-form { padding: clamp(20px, 4vw, 46px); align-self: center; min-width: 0; }
+.auth-shell .card { border: 0; box-shadow: none !important; background: transparent; }
+.auth-shell .card-body { padding: 0 !important; }
+.bg-light .card { border: 1px solid var(--ui-line); border-radius: 20px; box-shadow: var(--ui-shadow) !important; }
+.auth-shell .card { border: 0; box-shadow: none !important; }
+@media (max-width: 700px) {
+  .auth-shell { grid-template-columns: 1fr; margin: 16px auto; }
+  .auth-intro { padding: 18px 22px; gap: .35rem; }
+  .auth-intro img { width: 30px; height: 30px; }
+  .auth-intro h1 { font-size: 1.35rem; }
+  .auth-intro p { font-size: .9rem; }
+  .vitalis-main { padding-inline: 14px; }
+  .vitalis-panel, .vitalis-metric-card { border-radius: 14px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}
+@media (forced-colors: active) {
+  * { scrollbar-color: auto; }
+  .vitalis-nav a.active, .finance-tabs button[aria-current=page] { border: 2px solid Highlight; }
+}
+.auth-form .text-center.mb-4 h2 { border: 0; padding: 0; margin: 0 0 .4rem; font-weight: 750; }
+.auth-form .text-center.mb-4 p { margin: 0; }
+.auth-form .form-label { color: var(--ui-ink); font-weight: 600; }
+.auth-form .form-control { min-height: 44px; }
+.auth-form .btn-primary { min-height: 44px; }
+.vitalis-sidebar .offcanvas-title, .vitalis-sidebar .clinical-sidebar-heading h2 { color: #fff; }
+
+/* Resposta discreta dos ícones em controles interativos. */
+@media (prefers-reduced-motion: no-preference) {
+  .vitalis-nav .bi, .finance-icon, .finance-method-icon {
+    transition: transform var(--ui-duration) ease, color var(--ui-duration) ease;
+  }
+  .vitalis-nav a:hover .bi, .finance-page button:hover .finance-icon,
+  .finance-page label:hover .finance-method-icon { transform: translateY(-2px); }
+}
+
+/* UI-01-R1: identidade de entrada e hierarquia financeira. */
+.auth-intro {
+  background: radial-gradient(ellipse at 85% 12%, #287ac4 0, transparent 48%),
+    linear-gradient(145deg, #163e70, #102a43 70%, #0b2037);
+  min-height: 350px;
+}
+.auth-intro .auth-kicker { color: #a7ddff; font-size: .72rem; font-weight: 750; letter-spacing: .16em; }
+.auth-input { position: relative; }
+.auth-input > svg {
+  position: absolute; left: 13px; top: 50%; transform: translateY(-50%);
+  width: 19px; height: 19px; fill: none; stroke: #48617b; stroke-width: 1.7; pointer-events: none;
+}
+.auth-input .form-control { padding-left: 42px; min-height: 46px; }
+.auth-input:focus-within > svg { stroke: var(--ui-primary); }
+.auth-shell .btn-primary { min-height: 46px; }
+@media(max-width:700px) {
+  .auth-intro { min-height: 0; }
+  .auth-intro p:last-child { display: none; }
+}
+.finance-page {
+  background: radial-gradient(ellipse at 95% 0%, #cce5ff 0, transparent 42%),
+    linear-gradient(145deg,#e8f3ff,#f3f7ff 72%,#e6f1ff);
+}
+.finance-grid { grid-template-columns: repeat(4,minmax(0,1fr)); }
+.finance-card.finance-cash-hero {
+  grid-column: span 2; color: #fff; border-color: #1559ba;
+  background: radial-gradient(ellipse at 95% 0%, #258be0, transparent 50%), linear-gradient(120deg,#124b9a,#125bc4 70%,#1769c0);
+  box-shadow: 0 8px 22px rgb(18 91 196 / 23%);
+}
+.finance-cash-hero .finance-card-top, .finance-cash-hero .finance-hero-period { color: #e1f1ff; }
+.finance-cash-hero .finance-card-icon { color: #fff; background: rgb(255 255 255 / 18%); border-color: rgb(255 255 255 / 28%); }
+.finance-cash-hero strong { font-size: clamp(1.7rem,3.1vw,2.7rem); line-height: 1.15; }
+.finance-hero-period { display: block; margin-top: 5px; font-size: .76rem; }
+.finance-card[data-tone=positive] { background: linear-gradient(145deg,#fff 55%,#e1f6ed); border-color: #b8e2d2; }
+.finance-card[data-tone=negative] { background: linear-gradient(145deg,#fff 55%,#fce9ec); border-color: #efc5cc; }
+.finance-card:not([data-tone=featured]):not([data-tone=positive]):not([data-tone=negative]) .finance-card-icon {
+  background: #e4eaff; color: #5144a2;
+}
+.finance-chart { display: flex; flex-direction: column; gap: 10px; }
+.finance-chart h3 { margin: 0; }
+.finance-chart-kicker { color: var(--ui-primary); font-size: .68rem; font-weight: 750; letter-spacing: .1em; }
+.finance-column-plot {
+  height: 145px; display: flex; justify-content: space-evenly; gap: 16px;
+  position: relative; margin: 4px 0; border-radius: 10px;
+  background: repeating-linear-gradient(to bottom,#e2ebf6 0 1px,transparent 1px 25%);
+}
+.finance-column-plot::after {
+  content: ""; position: absolute; top: var(--baseline); left: 0; right: 0;
+  border-top: 1px solid #9bb2cb;
+}
+.finance-column { position: relative; width: min(25%,72px); height: 100%; }
+.finance-column-fill { position: absolute; width: 100%; border-radius: 8px 8px 2px 2px; background: linear-gradient(180deg,#318fe3,#125bc4); }
+.finance-column-fill[data-tone=negative] { background: linear-gradient(180deg,#e18752,#b94837); }
+.finance-chart-legend { margin: 0; padding: 0; list-style: none; display: grid; gap: 7px; }
+.finance-chart-legend li { display: flex; align-items: center; gap: 8px; font-size: .85rem; flex-wrap: wrap; }
+.finance-chart-legend strong { margin-left: auto; font-variant-numeric: tabular-nums; }
+.finance-chart-legend small { color: var(--ui-muted); min-width: 3.4em; text-align: right; }
+.finance-chart-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.finance-donut-body { display: flex; align-items: center; justify-content: space-evenly; gap: 14px; flex-wrap: wrap; }
+.finance-donut-wrap { position: relative; width: min(150px,44%); min-width: 105px; }
+.finance-donut { width: 100%; display: block; }
+.finance-donut-center { position: absolute; inset: 25%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+.finance-donut-center strong { font-size: clamp(.62rem,1.1vw,.9rem); overflow-wrap: anywhere; }
+.finance-donut-center small { color: var(--ui-muted); font-size: .65rem; }
+.finance-donut-body .finance-chart-legend { flex: 1 1 150px; }
+@media (hover:hover) and (prefers-reduced-motion:no-preference) {
+  .finance-page button:not(:disabled), .vitalis-nav a, .vitalis-actions a {
+    transition: transform 160ms ease, box-shadow 160ms ease, background-color 160ms ease, border-color 160ms ease;
+  }
+  .finance-page button:not(:disabled):hover, .vitalis-actions a:hover { transform: translateY(-2px); box-shadow: 0 4px 12px rgb(18 91 196 / 15%); }
+  .finance-page button:not(:disabled):active { transform: scale(.98); }
+  .finance-column-fill { animation: chart-appear 180ms ease-out; transform-origin: bottom; }
+  @keyframes chart-appear { from { transform: scaleY(.75); opacity: .7; } to { transform: scaleY(1); opacity: 1; } }
+}
+@media(max-width:850px) { .finance-grid { grid-template-columns: repeat(2,minmax(0,1fr)); } }
+@media(max-width:600px) {
+  .finance-cash-hero .finance-card-top { flex-direction: row; }
+  .finance-donut-wrap { width: 125px; }
+  .finance-chart-legend li { font-size: .8rem; }
+}
+
+/* Contraste dos controles de risco e do dia selecionado. */
+.btn-outline-danger { --bs-btn-color:#a11928; --bs-btn-border-color:#b42335;
+  --bs-btn-hover-bg:#a11928; --bs-btn-hover-border-color:#a11928; --bs-btn-hover-color:#fff;
+  color:#a11928; border-color:#b42335;
+}
+.btn-outline-danger:hover { color:#fff; background:#a11928; }
+.vitalis-calendar-day.is-today .vitalis-calendar-day-select,
+.vitalis-calendar-week-strip button[aria-pressed="true"] { background:#125bc4; color:#fff; }
+
+/* A tabela rola dentro do painel quando seus campos não cabem na coluna. */
+.vitalis-management-grid, .vitalis-management-grid > .vitalis-panel,
+.vitalis-dashboard-content { min-width:0; }
+.vitalis-management-grid .table-responsive { display:block; width:100%; max-width:100%; overflow-x:auto !important; }
+@media(max-width:1450px) {
+  body:has(#profissional-form) .vitalis-management-grid { grid-template-columns:minmax(0,1fr); }
+  body:has(#profissional-form) .vitalis-management-form { position:static; }
+}
+.vitalis-calendar-timeline-date[aria-current="date"],
+.vitalis-calendar-page button[data-calendar-date][aria-current="date"] {
+  color:#10499b; background:#e1efff;
+}
+/* Texto acessível de ações oculto visualmente deve ficar no contêiner da tabela. */
+.vitalis-management-grid .table-responsive,
+.vitalis-management-table .vitalis-table-actions { position:relative; }
+.finance-chart-dot[data-tone=positive] { background:#125bc4; }
+.finance-chart-dot[data-tone=negative] { background:#b94837; }
+.finance-card[data-tone=receivable] .finance-card-icon { background:#e0f1ff; color:#14559c; }
+.finance-card[data-tone=payable] .finance-card-icon { background:#fff0d9; color:#865008; }
+.finance-card[data-tone=forecast-in] .finance-card-icon { background:#e4f5ef; color:#08785b; }
+.finance-card[data-tone=forecast-out] .finance-card-icon { background:#eee6fc; color:#6540a6; }
+.finance-card[data-tone=overdue] .finance-card-icon { background:#fce9ec; color:#a11928; }
+#login-form[aria-busy=true] button[type=submit]::after {
+  content:""; display:inline-block; width:1em; height:1em; margin-left:.6em;
+  border:2px solid currentColor; border-right-color:transparent; border-radius:50%;
+  animation:login-wait .7s linear infinite; vertical-align:-.1em;
+}
+@keyframes login-wait { to { transform:rotate(360deg); } }
+.auth-input > svg { z-index:2; }

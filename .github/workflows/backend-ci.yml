@@ -8,6 +8,15 @@ on:
       - "consultorio.html"
       - "js/finance*.js"
       - "css/financeiro.css"
+      - "css/vitalis-ui.css"
+      - "css/premium-workspace.css"
+      - "js/premium-workspace.js"
+      - "*.html"
+      - "scripts/*ui-01*"
+      - "tests/ui-01*.browser.test.cjs"
+      - "js/financeiro.js"
+      - "login.html"
+      - "index.html"
       - "tests/financeiro.browser.test.cjs"
       - "js/prontuario-experimental.js"
       - "js/vitalis-client.js"
@@ -221,7 +230,7 @@ jobs:
           retention-days: 7
 
   agenda-browser-homologation:
-    if: github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'feature/vitalis-m5-03b-agenda-ui' || github.event.pull_request.head.ref == 'feature/vitalis-m6-01a-professional-identity' || github.event.pull_request.head.ref == 'feat/vitalis-56-ux-calendar' || github.event.pull_request.head.ref == 'feat/vitalis-56-fin-b2' || github.event.pull_request.head.ref == 'feat/vitalis-56-fin-b3')
+    if: github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'feature/vitalis-m5-03b-agenda-ui' || github.event.pull_request.head.ref == 'feature/vitalis-m6-01a-professional-identity' || github.event.pull_request.head.ref == 'feat/vitalis-56-ux-calendar' || github.event.pull_request.head.ref == 'feat/vitalis-56-fin-b2' || github.event.pull_request.head.ref == 'feat/vitalis-56-fin-b3' || github.event.pull_request.head.ref == 'feat/vitalis-ui-modernization')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
@@ -253,7 +262,7 @@ jobs:
           retention-days: 7
 
   professional-identity-browser:
-    if: github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'feature/vitalis-m6-01a-professional-identity' || github.event.pull_request.head.ref == 'feat/vitalis-56-fin-b2' || github.event.pull_request.head.ref == 'feat/vitalis-56-fin-b3')
+    if: github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'feature/vitalis-m6-01a-professional-identity' || github.event.pull_request.head.ref == 'feat/vitalis-56-fin-b2' || github.event.pull_request.head.ref == 'feat/vitalis-56-fin-b3' || github.event.pull_request.head.ref == 'feat/vitalis-ui-modernization')
     services:
       mysql:
         image: mysql:8.0
@@ -718,5 +727,153 @@ jobs:
         with:
           name: vitalis-financeiro-r6-script-log
           path: ${{ runner.temp }}/r6-script.log
+          if-no-files-found: warn
+          retention-days: 14
+
+  vitalis-ui-01:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: vitalis-ci-root-password
+          MYSQL_ROOT_HOST: "%"
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pvitalis-ci-root-password"
+          --health-interval=10s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install tools and browsers
+        run: |
+          sudo apt-get update && sudo apt-get install -y default-mysql-client iproute2
+          npm install --prefix "$RUNNER_TEMP/ui01-browser" --no-save --package-lock=false playwright@1.56.1 bootstrap@5.3.3 bootstrap-icons@1.11.3 axe-core@4.10.3
+          "$RUNNER_TEMP/ui01-browser/node_modules/.bin/playwright" install --with-deps chromium firefox
+      - name: Validate disposable scenarios and visual comparisons
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n scripts/vitalis-homologar-ui-01.sh
+          node --check scripts/seed-ui-01.cjs
+          mkdir -p "$RUNNER_TEMP/ui01-before"
+          git archive 8f4dffeea5c85dd23250cb21dd16805962b2d111 | tar -x -C "$RUNNER_TEMP/ui01-before"
+          python3 -m http.server 5501 --bind 127.0.0.1 --directory "$RUNNER_TEMP/ui01-before" > "$RUNNER_TEMP/ui01-before.log" 2>&1 &
+          web=$!
+          pid=
+          cleanup() {
+            if [[ -n $pid ]]; then kill -TERM "$pid" 2>/dev/null || true; wait "$pid" || true; fi
+            kill "$web" 2>/dev/null || true
+            MYSQL_PWD=vitalis-ci-root-password mysql -h 127.0.0.1 -uroot -N -e "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='vitalis_finance_b2_test'" | grep -qx 0
+          }
+          trap cleanup EXIT
+          printf 'root\nvitalis-ci-root-password\n3306\n' > "$RUNNER_TEMP/ui01-input"
+          for scenario in vazio preenchido; do
+            log="$RUNNER_TEMP/ui01-$scenario.log"
+            bash scripts/vitalis-homologar-ui-01.sh "$(git rev-parse HEAD)" "$scenario" < "$RUNNER_TEMP/ui01-input" > "$log" 2>&1 &
+            pid=$!
+            for i in {1..180}; do
+              kill -0 "$pid" 2>/dev/null || { cat "$log"; exit 1; }
+              if grep -q 'Acessos sintéticos em' "$log" && curl -fsS http://127.0.0.1:5500/login.html >/dev/null; then break; fi
+              sleep 2
+            done
+            credentials=$(sed -n 's/^Acessos sintéticos em //p' "$log")
+            test -f "$credentials"
+            if [[ $scenario == preenchido ]]; then
+              VITALIS_PLAYWRIGHT_MODULE="$RUNNER_TEMP/ui01-browser/node_modules/playwright" \
+              VITALIS_BROWSER_ASSETS="$RUNNER_TEMP/ui01-browser/node_modules" \
+              VITALIS_AXE_PATH="$RUNNER_TEMP/ui01-browser/node_modules/axe-core/axe.min.js" \
+              FINANCE_CREDENTIALS="$credentials" UI01_BEFORE_URL=http://127.0.0.1:5501 \
+              UI01_SCREENSHOTS="$GITHUB_WORKSPACE/ui01-shots" node --test tests/ui-01.browser.test.cjs tests/ui-01-r1.browser.test.cjs
+            fi
+            kill -TERM "$pid"; wait "$pid" || true; pid=
+            MYSQL_PWD=vitalis-ci-root-password mysql -h 127.0.0.1 -uroot -N -e "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='vitalis_finance_b2_test'" | grep -qx 0
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vitalis-ui01-comparacoes
+          path: ui01-shots/
+          if-no-files-found: warn
+          retention-days: 14
+
+  vitalis-ui-01-r2-b:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: vitalis-ci-root-password
+          MYSQL_ROOT_HOST: "%"
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pvitalis-ci-root-password"
+          --health-interval=10s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install tools and browsers
+        run: |
+          sudo apt-get update && sudo apt-get install -y default-mysql-client iproute2
+          npm install --prefix "$RUNNER_TEMP/ui01-browser" --no-save --package-lock=false playwright@1.56.1 bootstrap@5.3.3 bootstrap-icons@1.11.3 axe-core@4.10.3
+          "$RUNNER_TEMP/ui01-browser/node_modules/.bin/playwright" install --with-deps chromium firefox
+      - name: Validate disposable scenarios and visual comparisons
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n scripts/vitalis-homologar-ui-01.sh
+          node --check scripts/seed-ui-01.cjs
+          mkdir -p "$RUNNER_TEMP/ui01-before"
+          git archive 8fa3a49af6556af138f4f6215151642673b85e1e | tar -x -C "$RUNNER_TEMP/ui01-before"
+          python3 -m http.server 5501 --bind 127.0.0.1 --directory "$RUNNER_TEMP/ui01-before" > "$RUNNER_TEMP/ui01-before.log" 2>&1 &
+          web=$!
+          pid=
+          cleanup() {
+            if [[ -n $pid ]]; then kill -TERM "$pid" 2>/dev/null || true; wait "$pid" || true; fi
+            kill "$web" 2>/dev/null || true
+            MYSQL_PWD=vitalis-ci-root-password mysql -h 127.0.0.1 -uroot -N -e "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='vitalis_finance_b2_test'" | grep -qx 0
+          }
+          trap cleanup EXIT
+          printf 'root\nvitalis-ci-root-password\n3306\n' > "$RUNNER_TEMP/ui01-input"
+          for scenario in vazio preenchido; do
+            log="$RUNNER_TEMP/ui01-$scenario.log"
+            bash scripts/vitalis-homologar-ui-01.sh "$(git rev-parse HEAD)" "$scenario" < "$RUNNER_TEMP/ui01-input" > "$log" 2>&1 &
+            pid=$!
+            for i in {1..180}; do
+              kill -0 "$pid" 2>/dev/null || { cat "$log"; exit 1; }
+              if grep -q 'Acessos sintéticos em' "$log" && curl -fsS http://127.0.0.1:5500/login.html >/dev/null; then break; fi
+              sleep 2
+            done
+            credentials=$(sed -n 's/^Acessos sintéticos em //p' "$log")
+            test -f "$credentials"
+            if [[ $scenario == preenchido ]]; then
+              VITALIS_PLAYWRIGHT_MODULE="$RUNNER_TEMP/ui01-browser/node_modules/playwright" \
+              VITALIS_BROWSER_ASSETS="$RUNNER_TEMP/ui01-browser/node_modules" \
+              VITALIS_AXE_PATH="$RUNNER_TEMP/ui01-browser/node_modules/axe-core/axe.min.js" \
+              FINANCE_CREDENTIALS="$credentials" UI01_BEFORE_URL=http://127.0.0.1:5501 \
+              UI01_SCREENSHOTS="$GITHUB_WORKSPACE/ui01-shots" node --test tests/ui-01-r2-b.browser.test.cjs
+            fi
+            kill -TERM "$pid"; wait "$pid" || true; pid=
+            MYSQL_PWD=vitalis-ci-root-password mysql -h 127.0.0.1 -uroot -N -e "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='vitalis_finance_b2_test'" | grep -qx 0
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vitalis-ui01-r2-b-evidencias
+          path: ui01-shots/
           if-no-files-found: warn
           retention-days: 14

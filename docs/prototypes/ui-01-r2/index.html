@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vitalis · Protótipo UI-01-R2-A</title>
+<style>
+*{box-sizing:border-box} :root{font-family:Inter,"Segoe UI",Arial,sans-serif;color:#182f47;background:#f1f5f9;--ink:#182f47;--muted:#526b80;--blue:#1467ab;--accent:#087e89;--line:#dce6ee;--surface:#fff;--bg:#f1f5f9;scrollbar-color:#3684c1 #e1edf6}
+body{margin:0;background:var(--bg);color:var(--ink)}body[data-theme="B"]{--blue:#086d76;--accent:#087e89;--bg:#f2f6f3;--line:#d8e5df;--ink:#203b36;--muted:#506b63;--surface:#fff}
+button,select{font:inherit}button,select{cursor:pointer}button:focus-visible,select:focus-visible{outline:3px solid #187fc7;outline-offset:3px}button{color:inherit}svg{width:22px;height:22px;flex:none;vertical-align:middle}button{border:0;background:none}
+.preview{display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:#132c43;color:white;padding:10px 20px;font-size:12px}.preview strong{letter-spacing:.1em}.preview select,.preview button{border:1px solid #61788e;border-radius:7px;background:#25445e;color:white;padding:6px 10px}.preview .spacer{flex:1}
+.layout{display:grid;grid-template-columns:244px minmax(0,1fr);min-height:calc(100vh - 47px)}aside{background:var(--surface);border-right:1px solid var(--line);padding:24px 15px;display:flex;flex-direction:column;gap:18px}
+.brand{display:flex;align-items:center;gap:10px;padding:0 8px}.mark{background:linear-gradient(145deg,#187bbb,#145395);color:white;width:42px;height:42px;border-radius:13px;display:grid;place-items:center}.mark svg{width:28px;height:28px}.brand b{font-size:25px;letter-spacing:-1.3px}.brand small,.context small{display:block;color:var(--muted);font-size:11px}
+.context{padding:13px;border:1px solid var(--line);border-radius:14px;display:flex;gap:10px;align-items:center;background:var(--bg)}.context b{font-size:13px}.nav-label{font-size:10px;letter-spacing:.13em;font-weight:750;color:var(--muted);margin:13px 10px 5px}.nav-item{display:flex;align-items:center;gap:11px;width:100%;padding:10px 11px;text-align:left;font-size:14px;border-radius:10px;margin:2px 0}.nav-item svg{width:19px;height:19px}.nav-item:hover,.nav-item.active{background:#e2effb;color:#10588f}.nav-item.active{font-weight:700;box-shadow:inset 3px 0 #1775b9}body[data-theme=B] .nav-item.active{background:#dcefe9;color:#09616a;box-shadow:inset 3px 0 #087e89}
+.sidefoot{margin-top:auto;border-top:1px solid var(--line);padding:14px 7px 0;font-size:12px;color:var(--muted)}
+main{min-width:0;padding:0 clamp(16px,3.2vw,48px) 42px}.top{height:69px;display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--line);color:var(--muted);font-size:13px}.top .spacer{flex:1}.iconbtn,.outline{border:1px solid var(--line);border-radius:11px;background:var(--surface);padding:9px 13px;display:inline-flex;align-items:center;gap:7px;font-weight:600;font-size:13px}.iconbtn{padding:9px}.mobile-menu{display:none}
+.crumb{font-size:12px;color:var(--muted);margin:24px 0 13px}.hero{position:relative;overflow:hidden;border-radius:24px;background:linear-gradient(115deg,#12375f 0%,#155d96 62%,#1385a0 100%);color:white;min-height:205px;display:flex;align-items:center;padding:28px 32px;isolation:isolate}
+body[data-theme=B] .hero{background:linear-gradient(115deg,#134b46,#08757b 62%,#389581);border-radius:12px 38px 12px 38px}
+.hero-copy{z-index:1;max-width:64%}.eyebrow{font-size:10px;letter-spacing:.16em;text-transform:uppercase;font-weight:750}.hero .eyebrow{color:#c0e5ff}.hero h1{font-size:clamp(27px,3vw,43px);line-height:1.1;letter-spacing:-1.8px;margin:10px 0}.hero p{font-size:15px;line-height:1.5;color:#e1f0fa;margin:0}.art{position:absolute;right:0;bottom:0;width:38%;height:100%;opacity:.96;z-index:0}.art svg{width:100%;height:100%}
+.section-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:27px 0 13px}.section-head h2{margin:0;font-size:21px;letter-spacing:-.65px}.section-head small{color:var(--muted)}
+.metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:13px}.card{background:var(--surface);border:1px solid var(--line);border-radius:17px;padding:18px;box-shadow:0 3px 12px #163c5810}
+.metric{min-width:0}.metric-icon,.quick-icon{display:grid;place-items:center;width:36px;height:36px;border-radius:11px;background:#e0effc;color:#145e98;margin-bottom:13px}.metric:nth-child(2) .metric-icon{background:#dff3eb;color:#176b50}.metric:nth-child(3) .metric-icon{background:#eee8fc;color:#6641a5}.metric:nth-child(4) .metric-icon{background:#fff0d9;color:#84520d}.metric strong{display:block;font-size:30px;line-height:1.1;letter-spacing:-1px;margin:5px 0}.metric span{font-size:12px;color:var(--muted)}
+.lower{display:grid;grid-template-columns:1.3fr 1fr;gap:16px}.lower .section-head{margin-top:24px}.quick-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.quick{display:flex;align-items:center;gap:10px;text-align:left;padding:13px;border-radius:13px;box-shadow:none}.quick:hover{border-color:var(--blue)}.quick-icon{margin:0;width:34px;height:34px}.quick b{font-size:13px}.quick small{display:block;font-size:11px;color:var(--muted);margin-top:3px}.next{display:flex;align-items:center;gap:13px;border-left:4px solid var(--accent)}.datebox{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:9px 12px;text-align:center;font-size:11px;color:var(--muted)}.datebox b{display:block;font-size:23px;color:var(--ink)}.next p{margin:4px 0;font-size:13px;color:var(--muted)}.badge{display:inline-block;background:#dff3eb;color:#166044;padding:4px 8px;border-radius:20px;font-size:11px;font-weight:650}
+body[data-theme=B] .card{box-shadow:none;border-radius:10px}body[data-theme=B] .metric{border-top:3px solid #4e9c87}body[data-theme=B] .metric-icon,body[data-theme=B] .quick-icon{border-radius:7px}
+.module-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}.empty{padding:30px;text-align:center;color:var(--muted)}.empty svg{width:48px;height:48px;color:var(--blue)}.primary{background:var(--blue);color:white;border-radius:10px;padding:10px 16px;font-weight:650}.row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.help-panel{position:fixed;z-index:8;right:18px;top:110px;width:min(340px,calc(100vw - 36px));padding:20px;background:var(--surface);border:1px solid var(--line);border-radius:16px;box-shadow:0 12px 45px #102a4340}.help-panel p{font-size:14px;line-height:1.5}.tour{position:fixed;z-index:10;width:min(340px,calc(100vw - 24px));padding:19px;background:white;color:#182f47;border:1px solid #b5cde0;border-radius:16px;box-shadow:0 12px 40px #102a4350}.tour h2{font-size:19px;margin:8px 0}.tour p{font-size:14px;line-height:1.45;margin:8px 0 15px}.tour .actions{display:flex;gap:6px;flex-wrap:wrap}.tour .actions button{padding:8px 10px;font-size:12px}.tour progress{width:100%;height:5px;accent-color:#1476b7}.highlight{outline:3px solid #1681ca!important;outline-offset:4px;position:relative;z-index:9;box-shadow:0 0 0 7px #a8d9ff80}.hidden,[hidden]{display:none!important}
+body.collapsed .layout{grid-template-columns:72px minmax(0,1fr)}body.collapsed aside{padding:18px 9px}body.collapsed .nav-label,body.collapsed .nav-item span,body.collapsed .brand-text,body.collapsed .context,body.collapsed .sidefoot{display:none}
+@media(max-width:1050px){.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.lower{grid-template-columns:1fr}}
+@media(max-width:720px){.layout,body.collapsed .layout{display:block}aside{display:none;position:fixed;z-index:7;top:0;bottom:0;left:0;width:244px;overflow:auto;box-shadow:8px 0 30px #102a4325}body.menu-open aside{display:flex}.mobile-menu{display:inline-flex}.desktop-toggle{display:none}.top{height:56px}.preview{padding:8px 12px;gap:7px}.preview .spacer{display:none}main{padding:0 14px 28px}.crumb{margin:17px 0 10px}.hero{padding:20px;min-height:170px;border-radius:16px}.hero-copy{max-width:72%}.hero h1{font-size:27px;letter-spacing:-1px}.hero p{font-size:13px}.art{width:34%;opacity:.75}.metrics{gap:8px}.card{padding:12px}.metric strong{font-size:25px}.quick-grid,.module-grid{grid-template-columns:1fr}.section-head{margin:19px 0 10px}.top .top-label{display:none}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation:none!important;transition:none!important}}
+</style></head><body data-theme="A">
+<div class="preview"><strong>UI-01-R2-A · DEMO</strong><label>Visual <select id="theme"><option value="A">A · Azul clínico</option><option value="B">B · Verde mineral</option></select></label><label>Perfil <select id="role"><option value="titular">Titular</option><option value="profissional">Profissional</option><option value="secretaria">Secretaria</option></select></label><button id="space">Trocar consultório</button><span class="spacer"></span><span>Dados sintéticos · sem conexão</span></div>
+<div class="layout"><aside id="sidebar" aria-label="Menu lateral"><div class="brand"><span class="mark" id="brandmark"></span><div class="brand-text"><b>Vitalis</b><small>Gestão em saúde</small></div></div>
+<div class="context"><span data-icon="building"></span><div><small>Consultório ativo</small><b id="clinic">Espaço demonstração A</b></div></div><nav id="nav" aria-label="Módulos"></nav><div class="sidefoot">Ambiente de protótipo<br>Sem operações reais</div></aside>
+<main><header class="top"><button class="iconbtn mobile-menu" id="menu" aria-label="Abrir menu">☰</button><button class="iconbtn desktop-toggle" id="collapse" aria-label="Recolher menu">☰</button><span class="top-label">Área profissional</span><span class="spacer"></span><button class="outline" id="help"><span data-icon="help"></span> Ajuda</button></header>
+<div class="crumb" id="crumb"></div><div id="content"></div></main></div>
+<section class="help-panel" id="helpPanel" hidden aria-label="Central de ajuda"><div class="row"><b>Ajuda desta tela</b><button id="closeHelp" aria-label="Fechar ajuda">✕</button></div><p id="helpText"></p><button class="primary" id="reopen">Rever tutorial desta tela</button></section>
+<section class="tour" id="tour" hidden role="dialog" aria-modal="false" aria-labelledby="tourTitle" aria-describedby="tourText"><div class="row"><small id="progressText"></small><button id="closeTour" aria-label="Encerrar tutorial">✕</button></div><progress id="progress"></progress><h2 id="tourTitle"></h2><p id="tourText" aria-live="polite"></p><div class="actions"><button class="outline" id="prev">Anterior</button><button class="outline" id="skip">Pular</button><button class="primary" id="next">Próximo</button></div></section>
+<script>
+const paths={
+ heart:'<path d="M20 8c0-5-6-7-10-2-4-5-10-3-10 2 0 5 5 9 10 13 5-4 10-8 10-13Z"/><path d="M3 11h4l2-5 3 10 2-5h4"/>',
+ building:'<path d="M3 21V5l9-3v19M12 8h8v13M1 21h22M6 8h2m-2 4h2m-2 4h2m8-5h2m-2 4h2"/>',
+ grid:'<rect x="3" y="3" width="8" height="8" rx="2"/><rect x="14" y="3" width="7" height="12" rx="2"/><rect x="3" y="14" width="8" height="7" rx="2"/><rect x="14" y="18" width="7" height="3" rx="1"/>',
+ user:'<circle cx="12" cy="7" r="4"/><path d="M3 21c0-6 4-9 9-9s9 3 9 9"/>',
+ calendar:'<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 2v6m10-6v6M3 11h18m-13 4h3m3 0h3"/>',
+ clock:'<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 3"/>',
+ wallet:'<rect x="3" y="5" width="18" height="15" rx="3"/><path d="M3 8V5l14-3v3m4 7h-6v4h6"/>',
+ file:'<path d="M5 2h10l5 5v15H5zM15 2v6h5M8 12h9m-9 4h9"/>',
+ help:'<circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4 3c-1 1-1 2-1 3m0 3h.01"/>',
+ chart:'<path d="M3 3v18h18M7 16v-5m5 5V7m5 9V4"/>',
+ tag:'<path d="M3 4h9l9 9-8 8-10-10z"/><circle cx="8" cy="8" r="1"/>',
+ lock:'<rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V6a4 4 0 0 1 8 0v4"/>'
+};
+function icon(n){return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(paths[n]||paths.grid)+'</svg>'}
+document.querySelectorAll('[data-icon]').forEach(e=>e.innerHTML=icon(e.dataset.icon));document.querySelector('#brandmark').innerHTML=icon('heart');
+const modules=[
+ ['consultorio','Meu consultório','grid','Visão geral'],['painel','Painel profissional','chart','Visão geral'],
+ ['agenda','Agenda','calendar','Atendimento'],['pacientes','Pacientes','user','Atendimento'],['prontuario','Prontuário clínico','file','Atendimento'],
+ ['financeiro','Financeiro','wallet','Gestão'],['cobrancas','Cobranças','wallet','Gestão'],['relatorios','Relatórios','chart','Gestão'],['pendencias','Operações pendentes','clock','Gestão'],
+ ['especialidades','Especialidades','tag','Configuração'],['disponibilidade','Disponibilidade','clock','Configuração'],['bloqueios','Bloqueios','lock','Configuração'],['locais','Locais de atendimento','building','Configuração']
+];
+const descriptions={
+ consultorio:'Acompanhe a rotina e acesse as principais ferramentas do seu consultório.',
+ painel:'Veja os atendimentos e organize sua rotina profissional.',
+ agenda:'Consulte os horários e os estados dos atendimentos.',
+ pacientes:'Consulte e organize os cadastros com dados protegidos.',
+ prontuario:'Área experimental de registros clínicos. Somente demonstração sintética.',
+ financeiro:'Acompanhe os indicadores e os registros financeiros do período.',
+ cobrancas:'Consulte as cobranças e seus estados.',
+ relatorios:'Acesse os relatórios disponíveis para seu perfil.',
+ pendencias:'Acompanhe operações que exigem reconhecimento.',
+ especialidades:'Organize as especialidades do consultório.',
+ disponibilidade:'Consulte os horários disponíveis para atendimento.',
+ bloqueios:'Consulte os períodos bloqueados na agenda.',
+ locais:'Consulte os espaços de atendimento do consultório.'
+};
+let current='consultorio',role='titular',clinic='A',step=0,steps=[],active=false,origin=null;
+const $=s=>document.querySelector(s);
+function allowed(id){return role==='titular'||(role==='profissional'&&!['cobrancas','pendencias','locais','especialidades'].includes(id))||(role==='secretaria'&&['consultorio','agenda','pacientes','disponibilidade','bloqueios','locais'].includes(id))}
+function label(id){return modules.find(m=>m[0]===id)?.[1]||id}
+function nav(){let group='';$('#nav').innerHTML=modules.filter(m=>allowed(m[0])).map(([id,name,i,g])=>{let h=g!==group?'<div class="nav-label">'+g+'</div>':'';group=g;return h+'<button class="nav-item '+(id===current?'active':'')+'" aria-label="'+name+'" '+(id===current?'aria-current="page"':'')+' data-page="'+id+'">'+icon(i)+'<span>'+name+'</span></button>'}).join('')}
+const art='<div class="art" aria-hidden="true"><svg viewBox="0 0 300 210" preserveAspectRatio="xMidYMid meet"><defs><linearGradient id="glass" x2="1" y2="1"><stop stop-color="#d6f6ff" stop-opacity=".85"/><stop offset="1" stop-color="#74c8df" stop-opacity=".45"/></linearGradient></defs><circle cx="193" cy="101" r="92" fill="#b8ecff" opacity=".10"/><circle cx="193" cy="101" r="72" fill="none" stroke="#c1efff" opacity=".25"/><g transform="translate(43 12)"><rect x="28" y="32" width="168" height="122" rx="15" fill="#0c365b" opacity=".25" transform="translate(5 7)"/><rect x="28" y="32" width="168" height="122" rx="15" fill="url(#glass)" stroke="#c9efff" stroke-width="2"/><rect x="42" y="45" width="138" height="15" rx="5" fill="#e4f8ff" opacity=".75"/><path d="M48 85h18l8-15 11 28 10-18 8 7h19" fill="none" stroke="#176b9b" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/><rect x="44" y="112" width="58" height="8" rx="4" fill="#e6f8ff"/><rect x="44" y="126" width="87" height="7" rx="3" fill="#e6f8ff" opacity=".7"/><circle cx="157" cy="91" r="20" fill="#effcff"/><path d="M157 80v22m-11-11h22" stroke="#2088a0" stroke-width="5" stroke-linecap="round"/></g><path d="M253 25v14m-7-7h14M38 151v12m-6-6h12" stroke="#c8f2ff" stroke-width="2" stroke-linecap="round"/></svg></div>';
+function hero(){return '<section class="hero" id="welcome"><div class="hero-copy"><div class="eyebrow">Vitalis · '+(current==='consultorio'?'Área profissional':'Gestão em saúde')+'</div><h1>'+(current==='consultorio'?'Meu consultório':label(current))+'</h1><p>'+descriptions[current]+'</p></div>'+art+'</section>'}
+const metricIcons=['user','calendar','clock','chart'];
+function metrics(names,values){return '<div class="metrics" id="metrics">'+names.map((n,i)=>'<article class="card metric"><div class="metric-icon">'+icon(metricIcons[i])+'</div><span>'+n+'</span><strong>'+values[i]+'</strong><span>Exemplo sintético</span></article>').join('')+'</div>'}
+function heading(s,sub=''){return '<div class="section-head"><h2>'+s+'</h2><small>'+sub+'</small></div>'}
+function nextCard(){return '<article class="card next" id="nextVisit"><div class="datebox">JAN<b>05</b></div><div><span class="badge">Confirmada</span><p><b>09:30 · Paciente exemplo</b></p><p>Consultório de demonstração</p></div></article>'}
+function quick(){return '<div class="quick-grid" id="shortcuts">'+['agenda','pacientes','disponibilidade','prontuario'].filter(allowed).map(id=>{let m=modules.find(x=>x[0]===id);return '<button class="card quick" data-page="'+id+'"><span class="quick-icon">'+icon(m[2])+'</span><span><b>'+m[1]+'</b><small>Acessar módulo →</small></span></button>'}).join('')+'</div>'}
+function moduleDetail(){
+ const details={
+ pacientes:{title:'Diretório de pacientes',cols:['Paciente','Cadastro','Estado'],rows:[['Paciente A•••','Cadastro sintético 001','Ativo'],['Paciente B•••','Cadastro sintético 002','Ativo']],filter:'Buscar no diretório'},
+ prontuario:{title:'Registros experimentais',cols:['Registro','Contexto','Estado'],rows:[],filter:'Consultar registros'},
+ cobrancas:{title:'Acompanhamento de cobranças',cols:['Referência','Meio','Estado'],rows:[['Cobrança exemplo 01','Pix','Pendente'],['Cobrança exemplo 02','Crédito','Confirmada']]},
+ relatorios:{title:'Relatórios disponíveis',cols:['Relatório','Período','Estado'],rows:[['Resumo financeiro','Período demonstrativo','Disponível']]},
+ pendencias:{title:'Operações para reconhecimento',cols:['Operação','Referência','Estado'],rows:[]},
+ especialidades:{title:'Especialidades do consultório',cols:['Especialidade','Atendimento','Estado'],rows:[['Clínica geral','Presencial','Ativa']]},
+ disponibilidade:{title:'Horários de atendimento',cols:['Dia','Horário','Estado'],rows:[['Segunda-feira','08:00 – 12:00','Disponível']]},
+ bloqueios:{title:'Períodos bloqueados',cols:['Período','Referência','Estado'],rows:[]},
+ locais:{title:'Locais de atendimento',cols:['Local','Cidade','Estado'],rows:[['Sala exemplo','Cidade exemplo','Ativo']]}
+ };
+ let d=details[current];if(!d)return '';
+ let table=d.rows.length?'<div style="overflow:auto"><table style="width:100%;border-collapse:collapse;text-align:left;font-size:13px"><thead><tr>'+d.cols.map(c=>'<th style="padding:12px;background:var(--bg)">'+c+'</th>').join('')+'</tr></thead><tbody>'+d.rows.map(r=>'<tr>'+r.map((c,i)=>'<td style="padding:15px 12px;border-bottom:1px solid var(--line)">'+(i===2?'<span class="badge">'+c+'</span>':c)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>':'<div class="empty">'+icon(modules.find(m=>m[0]===current)[2])+'<h3>Nenhum registro nesta prévia</h3><p>'+(current==='prontuario'?'Área experimental. Uso clínico real desativado.':'Os registros disponíveis apareceriam nesta área.')+'</p></div>';
+ return heading(d.title,'Prévia da interface')+'<section class="card" id="modulePanel"><div class="row"><b>'+d.title+'</b><span class="badge">Dados sintéticos</span></div><div style="height:16px"></div>'+table+'</section>';
+}
+function render(){nav();$('#crumb').textContent='Área profissional / '+label(current);let html=hero();
+ if(['consultorio','painel'].includes(current)){html+=heading('Visão do dia','Dados de demonstração')+metrics(['Pacientes ativos','Consultas hoje','Próximos atendimentos','Concluídos'],clinic==='A'?['24','4','2','18']:['8','2','1','6']);
+ html+='<div class="lower"><section>'+heading('Acesso rápido')+quick()+'</section><section>'+heading('Próxima consulta')+nextCard()+'</section></div>'}
+ else if(current==='financeiro'){html+=heading('Resumo do período','Valores sintéticos')+metrics(['Receitas líquidas','Despesas','A receber','A pagar'],['R$ 180','R$ 80','R$ 20','R$ 0']);html+=heading('Comparativo do período')+'<section class="card" id="modulePanel"><p>Receitas · R$ 180,00</p><div style="background:#dcecf8;border-radius:6px;height:18px"><div style="background:#2079b8;width:100%;height:100%;border-radius:6px"></div></div><p>Despesas · R$ 80,00</p><div style="background:#e9dfca;border-radius:6px;height:18px"><div style="background:#a7732e;width:44%;height:100%;border-radius:6px"></div></div><p>Saldo do período · R$ 100,00</p></section><div class="module-grid"><section class="card"><h3>Distribuição</h3><div style="display:flex;align-items:center;gap:18px"><div role="img" aria-label="Receitas 69,2 por cento, despesas 30,8 por cento" style="width:94px;height:94px;border-radius:50%;background:conic-gradient(#2079b8 0 69.2%,#a7732e 69.2% 100%);display:grid;place-items:center"><span style="width:58px;height:58px;background:white;border-radius:50%"></span></div><p>Receitas · 69,2%<br>Despesas · 30,8%</p></div></section></div>'}
+ else if(current==='agenda'){html+=heading('Calendário')+'<section class="card" id="modulePanel"><div class="row"><b>Janeiro · demonstração</b><div><button class="outline view" data-view="Dia">Dia</button> <button class="outline view" data-view="Semana">Semana</button> <button class="outline view" data-view="Mês">Mês</button></div></div><p id="viewLabel">Visualização diária</p><div class="module-grid">'+nextCard()+'<article class="card"><span class="badge">Agendada</span><p>11:00 · Paciente exemplo</p></article></div></section>'}
+ else{html+=moduleDetail()}
+ $('#content').innerHTML=html;
+ document.querySelectorAll('.view').forEach(b=>b.onclick=()=>{$('#viewLabel').textContent='Visualização '+b.dataset.view+' · prévia';document.querySelectorAll('.view').forEach(x=>x.setAttribute('aria-pressed',String(x===b)))})
+}
+function key(){return 'vitalis-demo-tour-v1:'+role+':'+clinic+':'+current}
+function read(){try{return localStorage.getItem(key())}catch{return null}}
+function save(v){try{localStorage.setItem(key(),v)}catch{}}
+function tourSteps(){let a=[['#welcome','Boas-vindas',descriptions[current]]];if($('#metrics'))a.push(['#metrics','Indicadores','Consulte os números do período. Os valores desta demonstração são sintéticos.']);if($('#shortcuts'))a.push(['#shortcuts','Acesso rápido','Use estes atalhos para abrir os módulos disponíveis ao seu perfil.']);if($('#nextVisit'))a.push(['#nextVisit','Próxima consulta','Confira a data, o horário e o estado do atendimento.']);if($('#modulePanel'))a.push(['#modulePanel','Área principal','Consulte os elementos desta área. O tutorial não realiza operações.']);a.push(['#help','Central de ajuda','Abra a ajuda para rever este guia quando precisar.']);return a}
+function showStep(){document.querySelectorAll('.highlight').forEach(e=>e.classList.remove('highlight'));let [sel,title,desc]=steps[step],el=$(sel);if(!el){finish('dispensado');return}el.classList.add('highlight');el.scrollIntoView({block:'nearest',behavior:'instant'});$('#tourTitle').textContent=title;$('#tourText').textContent=desc;$('#progressText').textContent='Passo '+(step+1)+' de '+steps.length;$('#progress').max=steps.length;$('#progress').value=step+1;$('#prev').disabled=step===0;$('#next').textContent=step===steps.length-1?'Concluir':'Próximo';position();$('#next').focus({preventScroll:true})}
+function position(){if(!active)return;let el=$(steps[step][0]);if(!el)return;let r=el.getBoundingClientRect(),t=$('#tour'),w=t.offsetWidth,h=t.offsetHeight;let x=Math.max(12,Math.min(innerWidth-w-12,r.left));let y=r.bottom+12;if(y+h>innerHeight-12)y=r.top-h-12;if(y<12)y=Math.max(12,innerHeight-h-12);t.style.left=x+'px';t.style.top=y+'px'}
+function start(){origin=document.activeElement;steps=tourSteps();step=0;active=true;$('#helpPanel').hidden=true;$('#tour').hidden=false;showStep()}
+function finish(state){if(!active)return;save(state);active=false;$('#tour').hidden=true;document.querySelectorAll('.highlight').forEach(e=>e.classList.remove('highlight'));if(origin&&origin.isConnected)origin.focus();else $('#help').focus()}
+function go(id){if(!allowed(id))return;if(active)finish('dispensado');current=id;document.body.classList.remove('menu-open');$('#helpPanel').hidden=true;render();window.scrollTo(0,0);if(!read())start()}
+document.addEventListener('click',e=>{let b=e.target.closest('[data-page]');if(b)go(b.dataset.page)});
+$('#theme').onchange=e=>document.body.dataset.theme=e.target.value;
+$('#role').onchange=e=>{if(active)finish('dispensado');role=e.target.value;go(allowed(current)?current:'consultorio')};
+$('#space').onclick=()=>{if(active)finish('dispensado');clinic=clinic==='A'?'B':'A';$('#clinic').textContent='Espaço demonstração '+clinic;go(current)};
+$('#collapse').onclick=()=>{document.body.classList.toggle('collapsed');$('#collapse').setAttribute('aria-label',document.body.classList.contains('collapsed')?'Expandir menu':'Recolher menu')};
+$('#menu').onclick=()=>document.body.classList.toggle('menu-open');
+$('#help').onclick=()=>{$('#helpText').textContent=descriptions[current]+' O guia apresenta os principais elementos disponíveis para seu perfil.';$('#helpPanel').hidden=!$('#helpPanel').hidden};
+$('#closeHelp').onclick=()=>{$('#helpPanel').hidden=true;$('#help').focus()};
+$('#reopen').onclick=start;$('#closeTour').onclick=()=>finish('dispensado');$('#skip').onclick=()=>finish('dispensado');
+$('#prev').onclick=()=>{if(step>0){step--;showStep()}};$('#next').onclick=()=>{if(step===steps.length-1)finish('concluido');else{step++;showStep()}};
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(active)finish('dispensado');else if(!$('#helpPanel').hidden){$('#helpPanel').hidden=true;$('#help').focus()}document.body.classList.remove('menu-open')}});
+window.addEventListener('resize',position);window.addEventListener('scroll',position,{passive:true});go('consultorio');
+</script></body></html>
