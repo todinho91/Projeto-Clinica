@@ -73,11 +73,12 @@ test('UI-01-R1: perfis autenticados, entrada, gráficos e acessibilidade', {
           }
           await p.screenshot({path:path.join(output,'r1-'+role+'-'+name+'.png'),fullPage:true});
           const violations=await audit(p,role+'/'+name);
-          if(name==='financeiro.html')assert.deepEqual(violations,[],'Acessibilidade financeira');
+          assert.deepEqual(violations,[],'Acessibilidade '+role+'/'+name);
           for(const [width,height] of [[320,568],[375,667],[390,844],[768,1024],[1024,768],[1366,768],[1920,1080]]){
             await p.setViewportSize({width,height});
             const size=await p.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth}));
             observations.responsive.push({role,page:name,...size});
+            assert.ok(size.scroll<=size.width,'Overflow '+role+'/'+name+' '+width);
           }
           await p.setViewportSize({width:1366,height:768});
         }

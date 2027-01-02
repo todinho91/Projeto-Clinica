@@ -274,3 +274,21 @@ h1, h2, h3, h4 { color: var(--ui-ink); letter-spacing: -.025em; }
   .finance-donut-wrap { width: 125px; }
   .finance-chart-legend li { font-size: .8rem; }
 }
+
+/* Contraste dos controles de risco e do dia selecionado. */
+.btn-outline-danger { --bs-btn-color:#a11928; --bs-btn-border-color:#b42335;
+  --bs-btn-hover-bg:#a11928; --bs-btn-hover-border-color:#a11928; --bs-btn-hover-color:#fff;
+  color:#a11928; border-color:#b42335;
+}
+.btn-outline-danger:hover { color:#fff; background:#a11928; }
+.vitalis-calendar-day.is-today .vitalis-calendar-day-select,
+.vitalis-calendar-week-strip button[aria-pressed="true"] { background:#125bc4; color:#fff; }
+
+/* A tabela rola dentro do painel quando seus campos não cabem na coluna. */
+.vitalis-management-grid, .vitalis-management-grid > .vitalis-panel,
+.vitalis-dashboard-content { min-width:0; }
+.vitalis-management-grid .table-responsive { display:block; width:100%; max-width:100%; overflow-x:auto !important; }
+@media(max-width:1450px) {
+  body:has(#profissional-form) .vitalis-management-grid { grid-template-columns:minmax(0,1fr); }
+  body:has(#profissional-form) .vitalis-management-form { position:static; }
+}
