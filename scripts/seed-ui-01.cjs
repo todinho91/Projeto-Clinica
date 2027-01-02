@@ -52,6 +52,16 @@ async function main() {
     if (!credit || !receivable) throw Error('Movimento sintético não encontrado.');
     await operation('estornar', { id: credit.id, versao: receivable.versao, valor_centavos: '2000',
         motivo: 'Estorno sintético UI-01', confirmacao: true, efetivado_em: stamp() });
-    console.log('Cenário financeiro sintético preenchido.');
+    // Confere o cenário A antes de acrescentar pendências para demonstração.
+    const summary=await finance('/resumo?inicio='+day+'&fim='+day);
+    const totals=summary.competencia_e_caixa;
+    if(summary.saldo_periodo!=='10000'||totals.receitas_recebidas!=='18000'||totals.despesas_pagas!=='8000'
+        ||totals.a_receber!=='2000'||totals.a_pagar!=='0'||String(summary.corte)!=='7')throw Error('Cenário A divergente.');
+    // Obrigações futuras demonstram pendências sem retroatividade ou baixas artificiais.
+    const next=new Date(Date.now()+86400000);
+    const tomorrow=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo'}).format(next);
+    await operation('criar',{natureza:'pagar',descricao:'Serviço sintético pendente',valor_centavos:'6000',competencia:day,vencimento:tomorrow});
+    await operation('criar',{natureza:'receber',descricao:'Atendimento sintético previsto',valor_centavos:'4000',competencia:day,vencimento:tomorrow});
+    console.log('Cenário financeiro sintético preenchido. Caixa R$ 100,00; receitas líquidas R$ 180,00; despesas R$ 80,00; a receber R$ 60,00; a pagar R$ 60,00.');
 }
 main().catch(() => { console.error('Não foi possível preparar o cenário UI-01.'); process.exitCode = 1; });

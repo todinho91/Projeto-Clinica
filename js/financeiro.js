@@ -370,18 +370,60 @@
         const b=el('span',text,'finance-badge');if(tone)b.dataset.tone=tone;return b;
     }
     function empty(text){return el('p',text,'finance-empty');}
-    function barPanel(title,entries) {
-        const panel=el('section',null,'finance-panel');panel.append(el('h3',title));
-        if(!entries.length){panel.append(el('p','Sem movimentos no período.','finance-muted'));return panel;}
-        const magnitude=v=>BigInt(v)<0n?-BigInt(v):BigInt(v);
-        const max=entries.reduce((a,[,v])=>magnitude(v)>a?magnitude(v):a,0n);
-        for(const [name,v,tone] of entries){
-            const row=el('div',null,'finance-bar-row'), track=el('div',null,'finance-bar-track'), fill=el('span',null,'finance-bar-fill');
-            fill.dataset.tone=BigInt(v)<0n?'negative':tone||'';fill.style.width=(max>0n?Number(magnitude(v)*10000n/max)/100:0)+'%';
-            track.setAttribute('aria-hidden','true');track.append(fill);
-            row.append(el('span',name),el('strong',money(v)),track);panel.append(row);
-        }
-        return panel;
+    // Somente apresentação: proporções são calculadas em centavos inteiros.
+    const chartColors=['#125bc4','#0d8279','#7046bd','#b56813','#53718e'];
+    const magnitude=v=>BigInt(v)<0n?-BigInt(v):BigInt(v);
+    const fraction=(v,total)=>total>0n?Number(magnitude(v)*10000n/total)/100:0;
+    function comparisonChart(entries) {
+        const panel=el('section',null,'finance-panel finance-chart');
+        panel.append(el('p','COMPARATIVO DO PERÍODO','finance-chart-kicker'),el('h3','Receitas e despesas'));
+        const values=entries.map(([,v])=>BigInt(v)), positive=values.reduce((a,v)=>v>a?v:a,0n);
+        const negative=values.reduce((a,v)=>-v>a?-v:a,0n), range=positive+negative;
+        if(!range){panel.append(el('p','Sem movimentações no período.','finance-muted'));return panel;}
+        const plot=el('div',null,'finance-column-plot');plot.setAttribute('aria-hidden','true');
+        const baseline=range?Number(positive*10000n/range)/100:100;
+        plot.style.setProperty('--baseline',baseline+'%');
+        const legend=el('ul',null,'finance-chart-legend');
+        entries.forEach(([name,v,tone])=>{
+            const col=el('div',null,'finance-column'), fill=el('span',null,'finance-column-fill');
+            const pct=fraction(v,range);
+            fill.dataset.tone=BigInt(v)<0n||tone==='negative'?'negative':'positive';
+            fill.style.height=pct+'%';
+            fill.style.top=(BigInt(v)<0n?baseline:baseline-pct)+'%';
+            col.append(fill);plot.append(col);
+            const item=el('li');item.append(el('span',name),el('strong',money(v)));legend.append(item);
+        });
+        panel.append(plot,legend);return panel;
+    }
+    function paymentChart(entries) {
+        const panel=el('section',null,'finance-panel finance-chart');
+        panel.append(el('p','DISTRIBUIÇÃO DO PERÍODO','finance-chart-kicker'),el('h3','Receitas por meio de pagamento'));
+        const values=entries.map(([,v])=>BigInt(v)), total=values.reduce((a,v)=>a+v,0n);
+        if(!entries.length){panel.append(el('p','Sem movimentações no período.','finance-muted'));return panel;}
+        const valid=total>0n&&values.every(v=>v>=0n);
+        const body=el('div',null,'finance-donut-body'), legend=el('ul',null,'finance-chart-legend');
+        if(valid){
+            const ns='http://www.w3.org/2000/svg', svg=document.createElementNS(ns,'svg');
+            svg.setAttribute('viewBox','0 0 120 120');svg.setAttribute('aria-hidden','true');svg.classList.add('finance-donut');
+            function circle(color,dash,offset){
+                const c=document.createElementNS(ns,'circle');
+                for(const [k,v] of Object.entries({cx:60,cy:60,r:46,fill:'none',stroke:color,'stroke-width':16,
+                    pathLength:100,...(dash==null?{}:{'stroke-dasharray':dash+' '+(100-dash),'stroke-dashoffset':-offset,transform:'rotate(-90 60 60)'})}))c.setAttribute(k,v);
+                svg.append(c);
+            }
+            circle('#e1eaf5');let offset=0;
+            values.forEach((v,i)=>{const pct=fraction(v,total);if(pct>0)circle(chartColors[i%chartColors.length],pct,offset);offset+=pct;});
+            const ring=el('div',null,'finance-donut-wrap'), center=el('div',null,'finance-donut-center');
+            center.append(el('small','Total'),el('strong',money(total)));ring.append(svg,center);body.append(ring);
+        }else panel.append(el('p','Valores líquidos não permitem distribuição circular. Consulte os valores por meio.','finance-muted'));
+        entries.forEach(([name,v],i)=>{
+            const item=el('li'), dot=el('span',null,'finance-chart-dot');
+            dot.style.backgroundColor=chartColors[i%chartColors.length];dot.setAttribute('aria-hidden','true');
+            item.append(dot,el('span',name),el('strong',money(v)));
+            if(valid)item.append(el('small',fraction(v,total).toLocaleString('pt-BR',{maximumFractionDigits:2})+'%'));
+            legend.append(item);
+        });
+        body.append(legend);panel.append(body);return panel;
     }
     function movementRow(m){
         const row=el('article',null,'finance-row'), head=el('div',null,'finance-row-head');
@@ -410,7 +452,12 @@
         function card(name,v,ic,tone){
             const c=el('div',null,'finance-card'), top=el('div',null,'finance-card-top'), mark=el('span',null,'finance-card-icon');
             c.dataset.tone=tone;mark.append(icon(ic));top.append(el('span',name),mark);
-            c.append(top,el('strong',money(v)));grid.append(c);
+            c.append(top,el('strong',money(v)));
+            if(tone==='featured'&&name==='Saldo de caixa no período'){
+                c.classList.add('finance-cash-hero');
+                c.append(el('small',dateLabel(currentPeriod.inicio)+' a '+dateLabel(currentPeriod.fim),'finance-hero-period'));
+            }
+            grid.append(c);
         }
         card('Saldo de caixa no período',data.saldo_periodo,'caixa','featured');
         card('Saldo acumulado de caixa',data.saldo_caixa,'caixa','featured');
@@ -418,10 +465,10 @@
         target.append(el('h2',currentTab==='relatorios'?'Resumo do período':'Indicadores financeiros'),grid,
             el('p','Previstos e pendências por competência. Caixa pela data efetiva. O saldo do período não inclui saldo anterior.','finance-caption'));
         const panels=el('div',null,'finance-panels');
-        panels.append(barPanel('Receitas e despesas no período',[
+        panels.append(comparisonChart([
             ['Receitas recebidas',data.competencia_e_caixa.receitas_recebidas],
             ['Despesas pagas',data.competencia_e_caixa.despesas_pagas,'negative']]),
-            barPanel('Receitas por meio de pagamento',Object.entries(data.receitas_por_meio).map(([k,v])=>[labels[k]||k,v])));
+            paymentChart(Object.entries(data.receitas_por_meio).map(([k,v])=>[labels[k]||k,v])));
         target.append(panels);
         if(currentTab==='relatorios'){
             const page=await api('/movimentos'+query({...currentPeriod,corte:cut,limite:25,apos:cursor}));

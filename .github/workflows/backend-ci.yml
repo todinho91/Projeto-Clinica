@@ -11,7 +11,10 @@ on:
       - "css/vitalis-ui.css"
       - "*.html"
       - "scripts/*ui-01*"
-      - "tests/ui-01.browser.test.cjs"
+      - "tests/ui-01*.browser.test.cjs"
+      - "js/financeiro.js"
+      - "login.html"
+      - "index.html"
       - "tests/financeiro.browser.test.cjs"
       - "js/prontuario-experimental.js"
       - "js/vitalis-client.js"
@@ -759,7 +762,7 @@ jobs:
           bash -n scripts/vitalis-homologar-ui-01.sh
           node --check scripts/seed-ui-01.cjs
           mkdir -p "$RUNNER_TEMP/ui01-before"
-          git archive 5271ab6c5a894809fa4b6ad67f79a79cda1362fc | tar -x -C "$RUNNER_TEMP/ui01-before"
+          git archive 8f4dffeea5c85dd23250cb21dd16805962b2d111 | tar -x -C "$RUNNER_TEMP/ui01-before"
           python3 -m http.server 5501 --bind 127.0.0.1 --directory "$RUNNER_TEMP/ui01-before" > "$RUNNER_TEMP/ui01-before.log" 2>&1 &
           web=$!
           pid=
@@ -786,7 +789,7 @@ jobs:
               VITALIS_BROWSER_ASSETS="$RUNNER_TEMP/ui01-browser/node_modules" \
               VITALIS_AXE_PATH="$RUNNER_TEMP/ui01-browser/node_modules/axe-core/axe.min.js" \
               FINANCE_CREDENTIALS="$credentials" UI01_BEFORE_URL=http://127.0.0.1:5501 \
-              UI01_SCREENSHOTS="$GITHUB_WORKSPACE/ui01-shots" node --test tests/ui-01.browser.test.cjs
+              UI01_SCREENSHOTS="$GITHUB_WORKSPACE/ui01-shots" node --test tests/ui-01.browser.test.cjs tests/ui-01-r1.browser.test.cjs
             fi
             kill -TERM "$pid"; wait "$pid" || true; pid=
             MYSQL_PWD=vitalis-ci-root-password mysql -h 127.0.0.1 -uroot -N -e "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='vitalis_finance_b2_test'" | grep -qx 0

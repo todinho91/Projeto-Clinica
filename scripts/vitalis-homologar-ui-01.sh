@@ -8,7 +8,7 @@ scenario=${2:-vazio}
 repo=$(git rev-parse --show-toplevel)
 [[ $(git -C "$repo" rev-parse HEAD) == "$sha" ]] || { echo 'SHA divergente.' >&2; exit 1; }
 for cmd in mysql node npm python3 ss curl; do command -v "$cmd" >/dev/null; done
-node -e 'if (+process.versions.node.split(".")[0]!==22)process.exit(1)' || { echo 'Use Node 22.' >&2; exit 1; }
+node -e 'if (+process.versions.node.split(".")[0]!==22)process.exit(1)' || { echo 'Ative Node.js 22, por exemplo nvm use 22, e execute novamente.' >&2; exit 1; }
 for port in 3000 5500; do
     if ss -H -ltn "sport = :$port" | grep -q .; then echo "Porta $port ocupada." >&2; exit 1; fi
 done
@@ -95,9 +95,21 @@ const pool=require('./config/database'), bcrypt=require('bcryptjs');
  await pool.execute("INSERT INTO consultorio_locais (clinica_id,nome,endereco_linha,cidade,uf) VALUES (?,'Sala sintética','Rua sintética','Cidade','PR')",[c.insertId]);
  const [s]=await pool.execute("INSERT INTO usuarios (nome,email,senha_hash) VALUES ('Secretária sintética','secretaria.b3@example.test',?)",[hash]);
  await pool.execute("INSERT INTO clinica_usuarios (clinica_id,usuario_id,papel) VALUES (?,?,'secretaria')",[c.insertId,s.insertId]);
+ // Clínica separada para homologar os papéis vinculados sem alterar o titular autônomo.
+ const [clinic]=await pool.execute("INSERT INTO clinicas (nome,slug,timezone) VALUES ('Clínica sintética UI-R1','clinica-ui-r1','America/Sao_Paulo')");
+ for(const [email,role,name] of [
+   ['admin.ui@example.test','administrador','Administrador sintético'],
+   ['secretaria.ui@example.test','secretaria','Secretária vinculada sintética'],
+   ['profissional.ui@example.test','profissional','Profissional vinculado sintético'],
+   ['paciente.ui@example.test','paciente','Paciente vinculado sintético']]){
+   const [user]=await pool.execute("INSERT INTO usuarios (nome,email,senha_hash) VALUES (?,?,?)",[name,email,hash]);
+   await pool.execute("INSERT INTO clinica_usuarios (clinica_id,usuario_id,papel) VALUES (?,?,?)",[clinic.insertId,user.insertId,role]);
+   if(role==='profissional')await pool.execute("INSERT INTO profissionais (clinica_id,usuario_id,nome_exibicao) VALUES (?,?,?)",[clinic.insertId,user.insertId,name]);
+   if(role==='paciente')await pool.execute("INSERT INTO pacientes (clinica_id,usuario_id,nome) VALUES (?,?,?)",[clinic.insertId,user.insertId,name]);
+ }
 })().catch(()=>{console.error('Falha na fixture.');process.exitCode=1;}).finally(()=>pool.end());
 NODE
-printf 'Titular: titular.b3@example.test\nSecretária: secretaria.b3@example.test\nSenha sintética: %s\n' "$VITALIS_FIXTURE_PASSWORD" >"$work/acesso.txt"
+printf 'Titular: titular.b3@example.test\nSecretária: secretaria.b3@example.test\nAdministrador: admin.ui@example.test\nSecretária vinculada: secretaria.ui@example.test\nProfissional vinculado: profissional.ui@example.test\nPaciente: paciente.ui@example.test\nSenha sintética: %s\n' "$VITALIS_FIXTURE_PASSWORD" >"$work/acesso.txt"
 unset VITALIS_FIXTURE_PASSWORD
 node server.js >"$work/api.log" 2>&1 & api=$!
 for i in {1..40}; do
@@ -111,7 +123,7 @@ if [[ $scenario == preenchido ]]; then
     node "$repo/scripts/seed-ui-01.cjs" "$work/acesso.txt" || { echo 'Falha ao preparar cenário sintético.' >&2; exit 1; }
 fi
 echo "Cenário: $scenario"
-echo "Abra http://127.0.0.1:5500/login.html"
+echo "Abra http://127.0.0.1:5500/"
 echo "Acessos sintéticos em $work/acesso.txt"
 echo "Ctrl+C encerra os servidores e remove o banco criado."
 wait "$api" "$web"
