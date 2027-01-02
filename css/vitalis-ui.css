@@ -296,3 +296,6 @@ h1, h2, h3, h4 { color: var(--ui-ink); letter-spacing: -.025em; }
 .vitalis-calendar-page button[data-calendar-date][aria-current="date"] {
   color:#10499b; background:#e1efff;
 }
+/* Texto acessível de ações oculto visualmente deve ficar no contêiner da tabela. */
+.vitalis-management-grid .table-responsive,
+.vitalis-management-table .vitalis-table-actions { position:relative; }
