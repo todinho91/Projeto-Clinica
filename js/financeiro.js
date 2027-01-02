@@ -373,7 +373,7 @@
     // Somente apresentação: proporções são calculadas em centavos inteiros.
     const chartColors=['#125bc4','#0d8279','#7046bd','#b56813','#53718e'];
     const magnitude=v=>BigInt(v)<0n?-BigInt(v):BigInt(v);
-    const fraction=(v,total)=>total>0n?Number(magnitude(v)*10000n/total)/100:0;
+    const fraction=(v,total)=>total>0n?Number((magnitude(v)*10000n+total/2n)/total)/100:0;
     function comparisonChart(entries) {
         const panel=el('section',null,'finance-panel finance-chart');
         panel.append(el('p','COMPARATIVO DO PERÍODO','finance-chart-kicker'),el('h3','Receitas e despesas'));
@@ -391,7 +391,9 @@
             fill.style.height=pct+'%';
             fill.style.top=(BigInt(v)<0n?baseline:baseline-pct)+'%';
             col.append(fill);plot.append(col);
-            const item=el('li');item.append(el('span',name),el('strong',money(v)));legend.append(item);
+            const item=el('li'), dot=el('span',null,'finance-chart-dot');
+            dot.dataset.tone=fill.dataset.tone;dot.setAttribute('aria-hidden','true');
+            item.append(dot,el('span',name),el('strong',money(v)));legend.append(item);
         });
         panel.append(plot,legend);return panel;
     }
@@ -441,12 +443,12 @@
         cut=data.corte;
         const names=[
             ['receitas_recebidas','Receitas recebidas','positive','positive'],
-            ['a_receber','Contas a receber','receber',''],
-            ['a_pagar','Contas a pagar','pagar',''],
+            ['a_receber','Contas a receber','receber','receivable'],
+            ['a_pagar','Contas a pagar','pagar','payable'],
             ['despesas_pagas','Despesas pagas','negative','negative'],
-            ['receitas_previstas','Receitas previstas','receber',''],
-            ['despesas_previstas','Despesas previstas','pagar',''],
-            ['vencidas','Saldo vencido','clock','negative']
+            ['receitas_previstas','Receitas previstas','receber','forecast-in'],
+            ['despesas_previstas','Despesas previstas','pagar','forecast-out'],
+            ['vencidas','Saldo vencido','clock','overdue']
         ];
         const grid=el('div',null,'finance-grid');
         function card(name,v,ic,tone){

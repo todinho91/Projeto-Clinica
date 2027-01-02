@@ -1760,6 +1760,7 @@ function setupLoginPage() {
         event.preventDefault();
         const errorElement = document.getElementById('error-message');
         errorElement.textContent = '';
+        form.setAttribute('aria-busy', 'true');
         try {
             const data = await apiRequest('/auth/login', {
                 method: 'POST',
@@ -1805,6 +1806,8 @@ function setupLoginPage() {
             window.location.assign('select-clinic.html');
         } catch (error) {
             errorElement.textContent = error.message;
+        } finally {
+            form.removeAttribute('aria-busy');
         }
     });
 }

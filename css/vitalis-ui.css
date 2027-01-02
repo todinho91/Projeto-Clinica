@@ -299,3 +299,16 @@ h1, h2, h3, h4 { color: var(--ui-ink); letter-spacing: -.025em; }
 /* Texto acessível de ações oculto visualmente deve ficar no contêiner da tabela. */
 .vitalis-management-grid .table-responsive,
 .vitalis-management-table .vitalis-table-actions { position:relative; }
+.finance-chart-dot[data-tone=positive] { background:#125bc4; }
+.finance-chart-dot[data-tone=negative] { background:#b94837; }
+.finance-card[data-tone=receivable] .finance-card-icon { background:#e0f1ff; color:#14559c; }
+.finance-card[data-tone=payable] .finance-card-icon { background:#fff0d9; color:#865008; }
+.finance-card[data-tone=forecast-in] .finance-card-icon { background:#e4f5ef; color:#08785b; }
+.finance-card[data-tone=forecast-out] .finance-card-icon { background:#eee6fc; color:#6540a6; }
+.finance-card[data-tone=overdue] .finance-card-icon { background:#fce9ec; color:#a11928; }
+#login-form[aria-busy=true] button[type=submit]::after {
+  content:""; display:inline-block; width:1em; height:1em; margin-left:.6em;
+  border:2px solid currentColor; border-right-color:transparent; border-radius:50%;
+  animation:login-wait .7s linear infinite; vertical-align:-.1em;
+}
+@keyframes login-wait { to { transform:rotate(360deg); } }
